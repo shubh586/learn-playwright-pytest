@@ -1,0 +1,246 @@
+================================================================================
+TOPIC 2: TEST DISCOVERY
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Test discovery is PyTest's automatic mechanism for finding and collecting
+test functions, methods, and classes without requiring explicit registration.
+Unlike unittest where you manually build test suites, PyTest walks your
+directory tree and uses naming conventions to identify what is a test.
+
+This is "convention over configuration" — follow the naming rules, and
+PyTest handles everything else.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without automatic discovery:
+- You'd manually register every test in a test suite (like unittest)
+- Adding a new test file requires editing a central registry
+- Forgetting to register a test means it silently never runs
+- CI pipelines need explicit test lists instead of "run everything"
+
+Real scenario: A QA team using unittest forgot to add 12 test files to
+their test suite. Those tests never ran in CI for 4 months. Bugs shipped
+to production that those tests would have caught.
+
+
+3. WHY THIS EXISTS
+================================================================================
+PyTest was designed to eliminate boilerplate. Test discovery means:
+- Write a test → it automatically runs. No registration step.
+- Delete a test → it automatically stops running. No cleanup step.
+- Move a test → it still runs. No path updates needed.
+
+
+4. INDUSTRY USAGE
+================================================================================
+How companies use it:
+- CI pipelines run `pytest tests/` — discovery handles the rest
+- Teams use directory-based discovery for selective execution:
+    pytest tests/smoke/     → runs only smoke tests
+    pytest tests/api/       → runs only API tests
+    pytest tests/ui/test_login.py → runs one specific file
+
+- Large teams configure testpaths in pytest.ini to prevent PyTest
+  from accidentally discovering test-like files in non-test directories
+
+Where it fits:
+- Discovery is the FIRST phase of PyTest execution:
+  Discovery → Collection → Fixture Resolution → Execution → Reporting
+
+
+5. INTERNAL WORKING
+================================================================================
+PyTest discovery algorithm:
+
+Step 1: Determine rootdir
+  - Searches upward from current directory for pytest.ini, pyproject.toml,
+    setup.cfg, or tox.ini
+  - The file's location becomes rootdir
+
+Step 2: Determine collection paths
+  - If testpaths is configured in pytest.ini, use those directories
+  - Otherwise, use command-line arguments or current directory
+
+Step 3: Recursive directory walk
+  - Enter each directory (skips those matching norecursedirs)
+  - Default norecursedirs: .git, .tox, venv, node_modules, dist, build
+
+Step 4: File matching
+  - Find files matching python_files pattern (default: test_*.py or *_test.py)
+  - Note: BOTH test_login.py AND login_test.py work by default
+
+Step 5: In-file discovery
+  - Find functions matching python_functions (default: test_*)
+  - Find classes matching python_classes (default: Test*)
+  - Within Test* classes, find methods matching test_*
+  - Classes must NOT have an __init__ method
+
+Step 6: Conftest collection
+  - At each directory level, load conftest.py if present
+  - Conftest fixtures become available to tests in that directory and below
+
+You can see exactly what PyTest discovers:
+  pytest --collect-only         → list all collected tests
+  pytest --collect-only -q      → compact list
+
+
+6. CORE CONCEPTS
+================================================================================
+COLLECTION vs EXECUTION:
+  Collection = finding tests. Execution = running them.
+  A test can be collected but skipped (via marks) or deselected (via -k).
+
+NODE IDs:
+  Every test gets a unique ID:
+    tests/ui/test_login.py::test_valid_login
+    tests/ui/test_login.py::TestLoginPage::test_invalid_login
+  You can run specific tests by their node ID.
+
+DESELECTION:
+  Use -k to filter tests by name expression:
+    pytest -k "login"           → tests with "login" in the name
+    pytest -k "login and valid" → tests with both words
+    pytest -k "not slow"        → exclude tests with "slow" in the name
+
+
+7. PRODUCTION BEST PRACTICES
+================================================================================
+FILE NAMING:
+  - Use test_<feature>.py (preferred over <feature>_test.py)
+  - Be descriptive: test_login.py, test_checkout_flow.py, test_user_api.py
+  - NEVER name helpers test_*.py — PyTest will try to run them
+
+FUNCTION NAMING:
+  - test_<action>_<expected_outcome>
+  - test_login_with_valid_credentials_succeeds
+  - test_login_with_empty_password_shows_error
+  - test_add_to_cart_updates_badge_count
+
+CLASS NAMING:
+  - TestLoginPage, TestCheckoutFlow, TestUserAPI
+  - NEVER add __init__ to test classes — PyTest skips classes with __init__
+
+DIRECTORY NAMING:
+  - Use testpaths = tests in pytest.ini to scope discovery
+  - Add norecursedirs for directories that might contain test-like files
+
+
+8. FRAMEWORK DESIGN CONSIDERATIONS
+================================================================================
+QUESTION: "Should I use classes or functions?"
+
+EXPERIENCED ANSWER:
+  Use functions by default. Use classes only when tests share significant
+  setup or logically belong together.
+
+  Functions + fixtures = cleaner, more composable, easier to parallelize
+  Classes = useful for grouping, but can become dumping grounds
+
+QUESTION: "Should I use test_ prefix or _test suffix?"
+
+EXPERIENCED ANSWER:
+  Pick ONE convention and enforce it. Most teams use test_ prefix.
+  Mixing both causes confusion and makes grep harder.
+
+
+9. DEBUGGING GUIDE
+================================================================================
+SYMPTOM: "no tests ran"
+  1. Run: pytest --collect-only
+  2. Check: is the file named test_*.py?
+  3. Check: are functions named test_*?
+  4. Check: is testpaths pointing to the right directory?
+  5. Check: is the file in a norecursedirs directory?
+
+SYMPTOM: "collected 0 items" but tests exist
+  1. Check: does the test class have __init__? (Remove it)
+  2. Check: are you in the right directory?
+  3. Check: does pytest.ini rootdir point correctly?
+
+COMMAND: See what PyTest thinks rootdir is:
+  pytest --co  (--co is short for --collect-only)
+  Look at the "rootdir:" line in the output
+
+
+10. TROUBLESHOOTING GUIDE
+================================================================================
+ISSUE: Tests in subdirectory not discovered
+  CAUSE: Missing __init__.py in the subdirectory
+  FIX: Add __init__.py (even if empty)
+
+ISSUE: Helper file accidentally run as tests
+  CAUSE: File named test_helpers.py with functions like test_create_user()
+  FIX: Rename file to helpers.py or functions to create_user()
+
+ISSUE: Tests collected from virtual environment
+  CAUSE: venv not in norecursedirs
+  FIX: venv is excluded by default, but if you named it differently,
+       add it: norecursedirs = .venv my_env
+
+
+11. COMMON PRODUCTION FAILURES
+================================================================================
+SCENARIO 1: The Silent Test
+  A developer wrote tests but named the file "login_tests.py" (not matching
+  test_*.py). The tests never ran. Nobody noticed for 2 months. The feature
+  those tests covered broke in production.
+  Prevention: CI should assert minimum test count or use --strict-markers.
+
+SCENARIO 2: The Accidental Test
+  A utility function named test_format_date() was discovered and run.
+  It had no assertions, so it always "passed". This inflated test count
+  and gave false confidence.
+  Prevention: Use pytest --strict-markers and require markers on all tests.
+
+
+12. SCALABILITY CONSIDERATIONS
+================================================================================
+- Discovery is O(n) in the number of files. For 10,000 tests, it takes
+  ~2-3 seconds. This is rarely a bottleneck.
+- Use testpaths to narrow the search scope
+- Use norecursedirs aggressively for large monorepos
+- Use -x (stop on first failure) during development for fast feedback
+
+
+13. MAINTAINABILITY CONSIDERATIONS
+================================================================================
+- Consistent naming is more important than clever naming
+- Document naming conventions in a CONTRIBUTING.txt
+- Use pre-commit hooks to enforce test file naming
+- Review test names in PRs as carefully as implementation code
+
+
+14. REAL PROJECT EXAMPLES
+================================================================================
+# Run all tests
+pytest tests/ -v
+
+# Run only smoke tests (by directory)
+pytest tests/smoke/ -v
+
+# Run only login tests (by file)
+pytest tests/ui/test_login.py -v
+
+# Run one specific test (by node ID)
+pytest tests/ui/test_login.py::test_valid_login -v
+
+# Run tests matching a keyword expression
+pytest -k "login and not slow" -v
+
+# See what would be collected (dry run)
+pytest --collect-only
+
+
+15. SUMMARY
+================================================================================
+1. PyTest discovers tests automatically via naming conventions
+2. Files: test_*.py, Functions: test_*, Classes: Test* (no __init__)
+3. Use --collect-only to debug discovery issues
+4. Use testpaths in pytest.ini to scope discovery
+5. Use -k for keyword-based test filtering
+6. Node IDs uniquely identify every test for selective execution
+7. NEVER name helpers with test_ prefix — they will be collected and run
+8. Discovery is the foundation — if tests aren't discovered, nothing else matters

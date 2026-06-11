@@ -1,0 +1,78 @@
+================================================================================
+TOPIC 22: NETWORK INTERCEPTION
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Network interception (route handling) lets you intercept, modify, or mock
+HTTP requests and responses made by the browser. This is powerful for:
+- Mocking API responses without a backend
+- Testing error scenarios (500 errors, timeouts)
+- Blocking third-party scripts (analytics, ads)
+- Capturing requests for assertion
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without network interception:
+- Can't test "server returns 500" scenarios
+- Can't test "network timeout" handling
+- Tests depend on real backend data (non-deterministic)
+- Third-party scripts slow down tests
+- Can't verify what the frontend sends to the backend
+
+
+3-6. CORE CONCEPTS
+================================================================================
+MOCK A RESPONSE:
+  def handle_route(route):
+      route.fulfill(
+          status=200,
+          content_type="application/json",
+          body=json.dumps({"users": [{"name": "Mock User"}]})
+      )
+  page.route("**/api/users", handle_route)
+
+BLOCK REQUESTS:
+  page.route("**/*.{png,jpg,jpeg}", lambda route: route.abort())
+  page.route("**/analytics/**", lambda route: route.abort())
+
+MODIFY RESPONSES:
+  def modify_response(route):
+      response = route.fetch()  # Get real response
+      body = response.json()
+      body["modified"] = True
+      route.fulfill(response=response, body=json.dumps(body))
+  page.route("**/api/data", modify_response)
+
+CAPTURE REQUESTS:
+  requests_made = []
+  page.on("request", lambda req: requests_made.append(req))
+  page.on("response", lambda res: print(res.status, res.url))
+
+WAIT FOR SPECIFIC REQUEST:
+  with page.expect_response("**/api/users") as response_info:
+      page.click("#load-users")
+  response = response_info.value
+  assert response.status == 200
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+DO:
+  - Use route mocking for deterministic test data
+  - Block third-party scripts to speed up tests
+  - Use expect_response() to synchronize with API calls
+  - Mock error responses to test error handling UI
+
+DON'T:
+  - Don't mock everything — some tests need real backend
+  - Don't forget to unroute after mocking (context.close() handles this)
+  - Don't use interception as a substitute for API tests
+
+KEY TAKEAWAYS:
+  1. route.fulfill() → mock a response entirely
+  2. route.abort() → block a request
+  3. route.fetch() + route.fulfill() → modify a real response
+  4. page.expect_response() → wait for a specific API call
+  5. Block analytics/ads to speed up tests

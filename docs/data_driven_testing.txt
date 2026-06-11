@@ -1,0 +1,78 @@
+================================================================================
+TOPIC 24: DATA-DRIVEN TESTING
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Data-driven testing separates test LOGIC from test DATA. The same test
+function runs with different input sets loaded from external files
+(JSON, CSV, YAML, Excel). This scales testing to hundreds of combinations
+without duplicating test code.
+
+It combines pytest.mark.parametrize with external data files.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without data-driven testing:
+- 50 login scenarios = 50 test functions (90% identical code)
+- Adding a new scenario = writing a new function
+- Test data buried in code = hard to review and maintain
+- Non-technical stakeholders can't review test coverage
+
+With data-driven testing:
+- 1 test function + 1 data file = 50 test cases
+- Adding a scenario = adding a row to the data file
+- QA/BA can review and add data without touching code
+
+
+3-6. CORE CONCEPTS
+================================================================================
+EXTERNAL DATA LOADING:
+  from utils.data_loader import load_json
+
+  login_data = load_json("login_data.json")
+
+  @pytest.mark.parametrize("test_case", login_data,
+      ids=[d["description"] for d in login_data])
+  def test_login(page, test_case):
+      login_page.login(test_case["username"], test_case["password"])
+      if test_case["expected_result"] == "success":
+          expect(page).to_have_url("**/inventory.html")
+      else:
+          expect(login_page.error_message).to_contain_text(
+              test_case["expected_error"])
+
+DATA FILE FORMATS:
+  JSON: Best for structured data with nested objects
+  CSV: Best for flat tabular data, easy to edit in spreadsheets
+  YAML: Best for complex hierarchical data (less common)
+
+FIXTURE-BASED DATA LOADING:
+  @pytest.fixture
+  def login_test_data():
+      return load_json("login_data.json")
+
+  Better for when data is used by multiple tests in a class.
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+DO:
+  - Store data in test_data/ directory (separate from code)
+  - Use descriptive IDs for each test case
+  - Use JSON for complex data, CSV for simple tabular data
+  - Validate data file schema at load time
+  - Keep data files under version control
+
+DON'T:
+  - Don't embed large data sets inline in parametrize decorators
+  - Don't put data files inside test directories
+  - Don't use Excel files (not diff-friendly in Git)
+
+KEY TAKEAWAYS:
+  1. Separate test logic from test data
+  2. External files (JSON/CSV) for data, parametrize for injection
+  3. Use descriptive IDs for readable test names
+  4. Store in test_data/ directory, version-controlled
+  5. Non-technical team members can add scenarios via data files

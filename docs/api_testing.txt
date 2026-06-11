@@ -1,0 +1,88 @@
+================================================================================
+TOPIC 21: API TESTING
+================================================================================
+
+1. OVERVIEW
+================================================================================
+API testing validates backend services directly via HTTP calls — no
+browser needed. It's faster (milliseconds vs seconds), more stable
+(no UI flakiness), and catches backend bugs earlier.
+
+In production frameworks, API tests serve two purposes:
+1. Standalone API validation (testing REST endpoints)
+2. Test setup/teardown (creating data via API instead of UI)
+
+Playwright has a built-in API request context, but most teams also
+use the `requests` library for simpler API-only tests.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without API testing:
+- Every test goes through the UI (slow, fragile)
+- Backend bugs discovered late (only when UI exercises the endpoint)
+- Test data creation is slow (clicking through forms)
+- Can't test error responses the UI doesn't trigger
+
+Test pyramid principle: 70% unit, 20% API/integration, 10% UI.
+Most teams have this inverted. API tests help fix the ratio.
+
+
+3-6. CORE CONCEPTS
+================================================================================
+API CLIENT PATTERN:
+  Base class with common HTTP methods:
+    class BaseAPI:
+        def __init__(self, base_url):
+            self.base_url = base_url
+            self.session = requests.Session()
+
+        def get(self, endpoint, **kwargs):
+            return self.session.get(f"{self.base_url}{endpoint}", **kwargs)
+
+        def post(self, endpoint, **kwargs):
+            return self.session.post(f"{self.base_url}{endpoint}", **kwargs)
+
+  Concrete API classes per resource:
+    class UsersAPI(BaseAPI):
+        def get_user(self, user_id):
+            return self.get(f"/users/{user_id}")
+
+        def create_user(self, data):
+            return self.post("/users", json=data)
+
+ASSERTIONS FOR API:
+  response = api.get_user(1)
+  assert response.status_code == 200
+  data = response.json()
+  assert data["data"]["first_name"] == "George"
+  assert "email" in data["data"]
+
+PLAYWRIGHT API CONTEXT:
+  Playwright also provides an API request context:
+    api = playwright.request.new_context(base_url="https://reqres.in/api")
+    response = api.get("/users/1")
+    assert response.ok
+    data = response.json()
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+DO:
+  - Use an API client layer (api/base_api.py, api/users_api.py)
+  - Log all requests and responses
+  - Validate response schema, not just status codes
+  - Use API calls for test data setup (faster than UI)
+  - Session-scoped API client (connection pooling)
+
+DON'T:
+  - Don't make raw requests.get() calls in tests
+  - Don't skip response body validation
+  - Don't hardcode API URLs in test files
+
+KEY TAKEAWAYS:
+  1. API tests are 10-100x faster than UI tests
+  2. Use a client layer to abstract HTTP calls
+  3. Validate status code + response body + schema
+  4. Use API for test data setup/teardown
+  5. requests library for standalone; Playwright API context for hybrid

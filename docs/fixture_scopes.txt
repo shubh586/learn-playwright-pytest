@@ -1,0 +1,127 @@
+================================================================================
+TOPIC 5: FIXTURE SCOPES
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Fixture scope controls HOW OFTEN a fixture is created and destroyed.
+This is the performance lever of your test framework. Wrong scopes mean
+either wasted resources (recreating expensive things per test) or
+test pollution (sharing mutable state across tests).
+
+Scopes: function (default) → class → module → package → session
+
+Each scope level determines the fixture's lifetime.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without proper scoping:
+- Browser launches for EVERY test (30s overhead × 200 tests = 100 minutes)
+- Database connections created/destroyed per test (connection pool exhaustion)
+- OR: Tests share a browser page and pollute each other's state
+- Tests pass individually but fail when run together (order-dependent)
+
+
+3. WHY THIS EXISTS
+================================================================================
+Scopes exist because different resources have different costs:
+- Config loading: cheap → function scope is fine
+- Browser launch: expensive → session scope (launch once)
+- Browser page: cheap, needs isolation → function scope (new per test)
+- Database connection: expensive → session scope
+- Database transaction: needs isolation → function scope
+
+
+4. INDUSTRY USAGE
+================================================================================
+Standard Playwright fixture scoping in production:
+
+  SCOPE       | FIXTURE               | REASON
+  session     | config                | Load once, never changes
+  session     | browser               | Launch once (2-5 sec startup)
+  function    | context               | Isolated per test (cookies, storage)
+  function    | page                  | Clean page per test (no stale DOM)
+
+API testing scoping:
+  session     | api_client            | HTTP session with connection pooling
+  function    | auth_token            | Fresh token per test (if tokens expire)
+
+
+5. INTERNAL WORKING
+================================================================================
+FUNCTION SCOPE (default):
+  Created before EACH test function. Torn down after EACH test function.
+  Tests: test_A, test_B, test_C
+  Fixture lifecycle: create→A→destroy, create→B→destroy, create→C→destroy
+
+CLASS SCOPE:
+  Created once per test class. Shared across all methods in the class.
+  Lifecycle: create → test_A → test_B → test_C → destroy
+
+MODULE SCOPE:
+  Created once per test file (module). Shared across all tests in the file.
+  Lifecycle: create → [all tests in file] → destroy
+
+PACKAGE SCOPE:
+  Created once per test package (directory with __init__.py).
+  Rarely used in practice.
+
+SESSION SCOPE:
+  Created once per entire test run. Shared across ALL tests.
+  Lifecycle: create → [all tests everywhere] → destroy
+
+SCOPE MISMATCH ERROR:
+  A higher-scoped fixture CANNOT request a lower-scoped fixture.
+  Session fixture requesting function fixture → ScopeMismatch error
+  WHY: The session fixture lives longer than the function fixture.
+       It can't depend on something that gets destroyed between tests.
+
+
+6. CORE CONCEPTS
+================================================================================
+SCOPE SYNTAX:
+  @pytest.fixture(scope="function")   # default
+  @pytest.fixture(scope="class")
+  @pytest.fixture(scope="module")
+  @pytest.fixture(scope="package")
+  @pytest.fixture(scope="session")
+
+DYNAMIC SCOPE:
+  @pytest.fixture(scope=determine_scope)
+  def browser(request):
+      ...
+
+  def determine_scope(fixture_name, config):
+      if config.getoption("--fast"):
+          return "session"
+      return "function"
+
+
+7. PRODUCTION BEST PRACTICES
+================================================================================
+RULE OF THUMB:
+  - Expensive + immutable → session scope
+  - Cheap + needs isolation → function scope
+  - Middle ground → module or class scope
+
+NEVER:
+  - Never use session scope for mutable state (pages, forms, carts)
+  - Never use function scope for expensive resources (browser, DB pool)
+  - Never mix scopes without understanding the dependency chain
+
+GOLDEN PATTERN:
+  Session: browser
+  Function: context → page
+  This gives you ONE browser launch but ISOLATED pages per test.
+
+
+8-15. SUMMARY
+================================================================================
+1. Scope = how often fixture is created/destroyed
+2. session > module > class > function (creation frequency)
+3. Use session for expensive immutable resources
+4. Use function for anything that needs test isolation
+5. ScopeMismatch: higher scope can't depend on lower scope
+6. The browser(session) → context(function) → page(function) pattern
+   is the industry standard for Playwright frameworks

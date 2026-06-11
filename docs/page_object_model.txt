@@ -1,0 +1,153 @@
+================================================================================
+TOPIC 15: PAGE OBJECT MODEL (POM)
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Page Object Model is a design pattern that encapsulates page interactions
+into classes. Each page (or major component) gets its own class with:
+- Locators as attributes
+- Actions as methods
+- NO assertions (tests assert, page objects act)
+
+POM is the MOST IMPORTANT design pattern in UI automation.
+Every production framework uses it.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without POM:
+  def test_login():
+      page.fill("#user-name", "standard_user")
+      page.fill("#password", "secret_sauce")
+      page.click("#login-button")
+
+  def test_checkout():
+      page.fill("#user-name", "standard_user")  # DUPLICATED
+      page.fill("#password", "secret_sauce")     # DUPLICATED
+      page.click("#login-button")                # DUPLICATED
+      page.click(".inventory_item button")
+
+  Problems:
+  - Selectors duplicated across 50 tests
+  - Developer changes #user-name to #username → 50 files to update
+  - Test logic mixed with page interaction details
+  - Unreadable — can't tell WHAT the test does, only HOW
+
+
+3. WHY THIS EXISTS
+================================================================================
+POM provides a single layer of abstraction between tests and the UI:
+- Selectors change → update ONE page object, not 50 tests
+- Tests read like business requirements, not DOM manipulation
+- Page objects are reusable across test files
+- Maintenance cost drops from O(n×tests) to O(1×page_object)
+
+
+4. INDUSTRY USAGE
+================================================================================
+EVERY professional automation team uses POM. The variations:
+
+SIMPLE POM (most common):
+  class LoginPage:
+      def __init__(self, page): ...
+      def login(self, user, password): ...
+
+BASE PAGE PATTERN:
+  class BasePage:
+      def __init__(self, page): ...
+      # Common methods: navigate, wait, screenshot
+
+  class LoginPage(BasePage):
+      def login(self, user, password): ...
+
+COMPONENT OBJECTS (for reusable widgets):
+  class NavigationBar:
+      def click_logout(self): ...
+
+  class Footer:
+      def click_about(self): ...
+
+
+5. INTERNAL WORKING
+================================================================================
+Test flow with POM:
+
+  test_valid_login(page):
+      login_page = LoginPage(page)         ← create page object
+      login_page.navigate()                ← page object navigates
+      login_page.login("user", "pass")     ← page object fills + clicks
+      inventory = InventoryPage(page)      ← new page object for next page
+      expect(inventory.title).to_have_text("Products")  ← test asserts
+
+  The TEST owns the assertions.
+  The PAGE OBJECT owns the interactions.
+  This separation is non-negotiable in production.
+
+
+6. CORE CONCEPTS
+================================================================================
+BASE PAGE:
+  - Contains methods common to ALL pages (navigate, get_title, etc.)
+  - All page objects inherit from BasePage
+  - Holds the Playwright page reference
+
+CONCRETE PAGE OBJECTS:
+  - One class per page (LoginPage, InventoryPage, CartPage)
+  - Locators defined in __init__ or as properties
+  - Methods represent user actions (login, add_to_cart, checkout)
+
+RETURN TYPES:
+  - Methods that navigate to a new page return the new page object:
+    def login(self, user, pass) -> InventoryPage:
+
+  - This enables fluent chaining:
+    inventory = LoginPage(page).login("user", "pass")
+
+LOCATOR STRATEGY IN POM:
+  def __init__(self, page):
+      self.page = page
+      self.username = page.get_by_placeholder("Username")
+      self.password = page.get_by_placeholder("Password")
+      self.login_btn = page.get_by_role("button", name="Login")
+
+  NOT:
+      self.username = "#user-name"  # BAD: raw string, not a locator
+
+
+7. PRODUCTION BEST PRACTICES
+================================================================================
+DO:
+  - One file per page object: login_page.py, inventory_page.py
+  - Inherit from BasePage for common functionality
+  - Use Playwright locators, not raw CSS strings
+  - Keep methods small: one method = one user action
+  - Name methods from user perspective: login(), add_to_cart()
+
+DON'T:
+  - NO assertions in page objects (tests own assertions)
+  - NO test data in page objects (pass as parameters)
+  - NO complex logic in page objects (they wrap UI interactions)
+  - Don't make page objects "do everything" — split components
+
+
+8. FRAMEWORK DESIGN CONSIDERATIONS
+================================================================================
+FILE STRUCTURE:
+  pages/
+  ├── __init__.py
+  ├── base_page.py        # Abstract base with common methods
+  ├── login_page.py       # SauceDemo login page
+  ├── inventory_page.py   # Products listing page
+  ├── cart_page.py         # Shopping cart page
+  └── checkout_page.py    # Checkout flow page
+
+
+9-15. SUMMARY
+================================================================================
+1. POM = one class per page, encapsulates locators + actions
+2. Tests assert, page objects act — NEVER mix this
+3. BasePage provides common methods (navigate, wait, screenshot)
+4. Use Playwright locators (not string selectors) in page objects
+5. Page objects are the single maintenance point for UI changes
+6. Every production framework uses POM — it's not optional

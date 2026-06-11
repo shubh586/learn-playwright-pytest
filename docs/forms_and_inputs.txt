@@ -1,0 +1,64 @@
+================================================================================
+TOPIC 13: FORMS AND INPUTS
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Forms are the primary interaction point in web applications. Playwright
+provides methods for filling text inputs, selecting options, checking
+checkboxes, and submitting forms — all with built-in auto-waiting.
+
+
+2-6. CORE CONCEPTS
+================================================================================
+TEXT INPUT:
+  page.fill("#username", "john")           # Clears then types
+  page.get_by_label("Email").fill("john@test.com")
+
+  # fill() vs type():
+  # fill() → clears and sets value instantly (preferred)
+  # type() → simulates keystrokes one by one (use for autocomplete)
+  page.get_by_label("Search").type("play", delay=100)
+
+CHECKBOXES:
+  page.get_by_label("Remember me").check()
+  page.get_by_label("Remember me").uncheck()
+  page.get_by_label("I agree").set_checked(True)
+
+RADIO BUTTONS:
+  page.get_by_label("Male").check()
+  page.get_by_label("Credit Card").check()
+
+SELECT DROPDOWNS (native <select>):
+  page.select_option("#country", "US")              # by value
+  page.select_option("#country", label="United States")  # by label
+  page.select_option("#country", index=5)           # by index
+
+FORM SUBMISSION:
+  page.get_by_role("button", name="Submit").click()
+  # OR
+  page.locator("form").press("Enter")
+
+CLEARING INPUTS:
+  page.get_by_label("Email").clear()
+  page.get_by_label("Email").fill("")  # Alternative
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+DO:
+  - Use fill() for most inputs (clears automatically)
+  - Use get_by_label() to locate form fields (accessible, resilient)
+  - Use check()/uncheck() for checkboxes (idempotent)
+  - Verify form state after actions with expect()
+
+DON'T:
+  - Don't use type() unless you need keystroke-by-keystroke input
+  - Don't click checkboxes with click() — use check() (handles state)
+
+KEY TAKEAWAYS:
+  1. fill() = clear + set value instantly
+  2. type() = simulate keystrokes (for autocomplete, search-as-you-type)
+  3. check()/uncheck() for checkboxes (idempotent — safe to call twice)
+  4. select_option() for native dropdowns (by value, label, or index)
+  5. Locate form fields by label for resilient selectors

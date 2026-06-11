@@ -1,0 +1,323 @@
+================================================================================
+TOPIC 30: DEBUGGING & TRACE VIEWER
+================================================================================
+
+1. OVERVIEW
+================================================================================
+When a UI test fails in a headless CI/CD environment, staring at console
+logs is usually useless. You need to see exactly what the DOM looked like,
+what network requests were firing, and what the page rendered at the
+moment of failure.
+
+Playwright provides a debugging arsenal that is unmatched by any other
+browser automation tool:
+  1. Trace Viewer — time-travel debugging with DOM snapshots
+  2. Playwright Inspector — interactive step-through debugger
+  3. Video Recording — screen recordings of test execution
+  4. Screenshot Capture — point-in-time visual evidence
+  5. Console/Network Logs — browser-level diagnostics
+
+Together, these tools make it possible to debug CI failures without
+reproducing them locally.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without proper debugging tools:
+- CI failures become "works on my machine" mysteries
+- Engineers waste hours trying to reproduce intermittent failures
+- Screenshots alone don't show WHAT HAPPENED before the failure
+- Network errors (API returning 500) are invisible
+- Console errors (JavaScript exceptions) go unnoticed
+- Teams start adding time.sleep() everywhere "just to be safe"
+
+The cost of poor debugging:
+  Senior engineer salary: ~$80/hour
+  Time to debug a CI-only failure: 2-4 hours
+  Frequency: 2-3 times per week
+  Annual cost: $20,000-$50,000 per engineer per year
+
+Good debugging tools pay for themselves immediately.
+
+
+3. WHY THIS EXISTS
+================================================================================
+Traditional browser automation (Selenium) provides almost no debugging
+support. When a test fails, you get:
+  - An error message ("Element not found")
+  - A stack trace
+  - Maybe a screenshot (if you configured it)
+
+Playwright was designed by the team that built Chrome DevTools. They knew
+that debugging is the hardest part of test automation, so they built
+debugging as a FIRST-CLASS FEATURE:
+
+  - Traces capture EVERYTHING (DOM, network, console, actions)
+  - Inspector lets you step through code interactively
+  - Videos capture the visual flow
+  - All of these work in CI (headless mode)
+
+
+4. INDUSTRY USAGE
+================================================================================
+TRACE VIEWER (The #1 Tool for CI Debugging):
+  Traces capture a complete timeline of the test execution:
+  - DOM snapshots at every action (you can inspect past DOM states)
+  - Network requests and responses (see API calls and responses)
+  - Console logs (browser-level logging)
+  - Action timeline (click, type, navigate — with timestamps)
+  - Source code mapping (see which line was executing)
+
+  How to use:
+    # Enable tracing in your test/fixture
+    context.tracing.start(screenshots=True, snapshots=True, sources=True)
+    # ... test runs ...
+    context.tracing.stop(path="traces/test_name.zip")
+
+    # View the trace
+    playwright show-trace traces/test_name.zip
+
+  The Trace Viewer opens in a browser with:
+  - Timeline bar showing all actions
+  - DOM Inspector panel (like Chrome DevTools, but for past states)
+  - Network panel showing all requests
+  - Console panel showing browser logs
+  - Source panel showing your Python code
+
+PLAYWRIGHT INSPECTOR (Local Interactive Debugging):
+  Drop page.pause() into your code and run headed:
+
+    def test_checkout(page):
+        page.goto("/products")
+        page.pause()  # ← Execution stops here, Inspector opens
+        page.click("#add-to-cart")
+
+  The Inspector window lets you:
+  - Step through your code line by line
+  - Explore locators interactively (highlight elements)
+  - Record new actions (click, type) and copy the code
+  - Inspect the live DOM
+
+  Alternative: Set the environment variable:
+    PWDEBUG=1 pytest tests/ --headed
+    # Opens Inspector automatically for ALL tests
+
+VIDEO RECORDING:
+  context = browser.new_context(record_video_dir="videos/")
+  # Every page in this context will be recorded
+  # Video saved when context.close() is called
+
+  Videos are great for:
+  - Non-technical stakeholders (PMs, product owners)
+  - Demos and documentation
+  - Reproducing timing-sensitive issues
+
+  Videos are NOT great for:
+  - Detailed debugging (traces are better)
+  - CI storage (videos are large files)
+
+
+5. INTERNAL WORKING
+================================================================================
+TRACE FILE FORMAT:
+  A trace is a .zip file containing:
+  - trace.trace: Binary timeline data (actions, events)
+  - screenshots/: PNG screenshots at each action
+  - snapshots/: Full DOM snapshots (HTML + CSS)
+  - resources/: Network response bodies
+  - source/: Your Python source code
+
+  The Trace Viewer reads this zip and reconstructs the entire test
+  execution as an interactive timeline.
+
+TRACING MODES:
+  context.tracing.start(
+      screenshots=True,   # Capture screenshot at every action
+      snapshots=True,      # Capture full DOM at every action
+      sources=True,        # Include Python source code
+  )
+
+  Performance impact:
+  - screenshots=True: ~10% slower (capturing PNGs)
+  - snapshots=True: ~5% slower (serializing DOM)
+  - sources=True: Negligible (just copies .py files)
+  - Total with all enabled: ~15% slower
+
+  PRODUCTION STRATEGY: Enable tracing for ALL tests, but only SAVE
+  the trace file when a test FAILS. This is what our framework does.
+
+SCREENSHOT INTERNALS:
+  page.screenshot()  returns a PNG byte array
+  page.screenshot(path="failure.png")  saves to disk
+  page.screenshot(full_page=True)  captures entire scrollable area
+
+  Screenshots are captured at the CURRENT viewport state. If the
+  failure is "below the fold," use full_page=True.
+
+
+6. CORE CONCEPTS
+================================================================================
+TRACING IN FIXTURES (Our Framework Pattern):
+  @pytest.fixture
+  def context(browser):
+      ctx = browser.new_context()
+      ctx.tracing.start(screenshots=True, snapshots=True)
+      yield ctx
+      # Trace is saved on failure via hook (see conftest.py)
+      ctx.close()
+
+SCREENSHOT ON FAILURE (Our Framework Pattern):
+  @pytest.hookimpl(hookwrapper=True)
+  def pytest_runtest_makereport(item, call):
+      outcome = yield
+      report = outcome.get_result()
+      if report.when == "call" and report.failed:
+          page = item.funcargs.get("page")
+          if page:
+              screenshot_path = f"screenshots/{item.name}.png"
+              page.screenshot(path=screenshot_path)
+
+CONSOLE LOG CAPTURE:
+  page.on("console", lambda msg: print(f"BROWSER: {msg.text}"))
+  page.on("pageerror", lambda err: print(f"JS ERROR: {err}"))
+
+  This captures browser-side logs in your test output:
+  - console.log() messages from the application
+  - JavaScript errors (TypeError, ReferenceError)
+  - Unhandled promise rejections
+
+NETWORK REQUEST LOGGING:
+  page.on("request", lambda req: print(f">> {req.method} {req.url}"))
+  page.on("response", lambda res: print(f"<< {res.status} {res.url}"))
+
+  This shows every HTTP request the browser makes, including:
+  - API calls from the application
+  - Asset loading (CSS, JS, images)
+  - Third-party scripts (analytics, tracking)
+
+HEADED MODE (Watch the Browser):
+  pytest --headed                 # Via pytest-playwright flag
+  # OR
+  browser = playwright.chromium.launch(headless=False)
+
+
+7. PRODUCTION BEST PRACTICES
+================================================================================
+TRACE ON FAILURE ONLY (The Golden Rule):
+  Don't save traces for passing tests — you'll fill your disk.
+  Save traces ONLY when a test fails.
+
+  In our framework, conftest.py handles this automatically:
+  - Tracing starts for every test (lightweight)
+  - Trace file saved only on failure
+  - Screenshots captured only on failure
+
+CI DEBUGGING WORKFLOW:
+  1. Test fails in CI
+  2. Download artifacts (traces/, screenshots/, logs/)
+  3. Run: playwright show-trace traces/test_name.zip
+  4. Step through the timeline to find the failure point
+  5. Check the DOM snapshot at the failure action
+  6. Check the Network panel for failed API calls
+  7. Check the Console panel for JavaScript errors
+  8. Fix the bug, push, verify in CI
+
+LOCAL DEBUGGING WORKFLOW:
+  1. Run failing test in headed mode:
+     pytest tests/test_file.py::test_name --headed
+  2. If it passes headed (timing issue):
+     Add page.pause() before the failing line
+     Step through with Inspector
+  3. If it still fails headed:
+     Check the error message
+     Inspect the DOM in the browser
+  4. Use trace for complex issues:
+     Run with tracing enabled, view trace file
+
+DON'T DO:
+  - Don't add time.sleep() to "fix" failures (use proper waits)
+  - Don't print(page.content()) for debugging (use traces instead)
+  - Don't record videos in CI by default (too large, use traces)
+  - Don't commit trace files to git (add to .gitignore)
+
+
+8. FRAMEWORK DESIGN CONSIDERATIONS
+================================================================================
+OUR FRAMEWORK'S DEBUGGING SETUP:
+
+  conftest.py:
+  - pytest_runtest_makereport hook: Captures screenshot on failure
+  - Screenshot saved to screenshots/ with test name
+  - Trace capture can be enabled per-test
+
+  .github/workflows/playwright.yml:
+  - Artifact upload: screenshots/, traces/, logs/
+  - if: always() — artifacts uploaded even on failure
+  - retention-days: 7 — auto-deleted after a week
+
+  .gitignore:
+  - screenshots/, traces/, logs/ — never committed
+
+  pytest.ini:
+  - log_cli = true — live logging to console
+  - log_cli_level = INFO — see structured logs in real time
+
+ARTIFACT SIZE MANAGEMENT:
+  - Screenshots: ~50-200KB each (small)
+  - Traces: ~1-5MB each (medium, with DOM snapshots)
+  - Videos: ~5-50MB each (large, avoid in CI)
+  - Logs: ~10-100KB (small, text files)
+
+  For a 500-test suite with 5 failures:
+  - 5 screenshots + 5 traces ≈ 30MB total (acceptable)
+
+
+9-15. DEBUGGING / TROUBLESHOOTING / SUMMARY
+================================================================================
+QUICK REFERENCE:
+  # View a trace file
+  playwright show-trace traces/test_name.zip
+
+  # Run with Playwright Inspector
+  PWDEBUG=1 pytest tests/ --headed
+
+  # Pause at a specific point
+  page.pause()  # Add to test code, run with --headed
+
+  # Run single test headed for debugging
+  pytest tests/test_file.py::test_name --headed -v
+
+  # Capture full-page screenshot
+  page.screenshot(path="debug.png", full_page=True)
+
+COMMON DEBUGGING SCENARIOS:
+
+  "Element not found":
+  → Use trace to see what the DOM looked like at that moment
+  → Check if the element was in an iframe
+  → Check if the page hadn't fully loaded
+
+  "Timeout waiting for element":
+  → Use trace to see network requests (was the API slow?)
+  → Check if a modal/overlay was blocking the element
+  → Check if the element was outside the viewport
+
+  "Test passes locally, fails in CI":
+  → Download CI trace and compare with local trace
+  → Check viewport size differences
+  → Check if the CI runner is slower (increase timeouts)
+  → Check for missing fonts (CI Linux vs local macOS)
+
+  "Assertion failed — unexpected text":
+  → Use trace to see the actual page content at assertion time
+  → Check if localization/timezone affected the text
+  → Check if async content hadn't loaded yet
+
+KEY TAKEAWAYS:
+  1. Trace Viewer is the ultimate debugging tool — time-travel through tests
+  2. Save traces on failure only (not for passing tests)
+  3. page.pause() + headed mode = interactive local debugging
+  4. Screenshots on failure provide immediate visual context
+  5. Download CI artifacts and use Trace Viewer for remote debugging
+  6. Browser console/network listeners catch JavaScript and API errors
+  7. Never use time.sleep() — use proper waits and Playwright's auto-wait

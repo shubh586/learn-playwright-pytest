@@ -1,0 +1,273 @@
+================================================================================
+TOPIC 26: CROSS-BROWSER TESTING
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Cross-browser testing ensures your application works correctly across
+different browser engines. Users visit your application from Chrome,
+Firefox, Safari, Edge, and mobile browsers — your app might look perfect
+in Chrome but have broken CSS in Safari, or a JavaScript API might behave
+differently in Firefox.
+
+Playwright makes cross-browser testing trivial because it ships with THREE
+browser engines built in:
+  1. Chromium (powers Chrome, Edge, Opera, Brave)
+  2. Firefox (Gecko engine)
+  3. WebKit (powers Safari on macOS/iOS)
+
+This means you can test Safari behavior on a Linux CI server — something
+Selenium cannot do without a real macOS machine.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without cross-browser testing:
+- Bugs only discovered when users report them ("Works on Chrome, broken on
+  Safari" is the #1 browser-related bug ticket)
+- CSS rendering differences go unnoticed until production
+- JavaScript API differences cause silent failures
+- Mobile Safari (WebKit) issues are missed entirely by Chrome-only testing
+
+Real-world browser differences:
+  - CSS Grid gap handling differs between WebKit and Chromium
+  - Date parsing behaves differently in Firefox
+  - Scroll behavior and smooth scrolling varies
+  - File upload dialogs have different behaviors
+  - Web font rendering differs noticeably
+
+The cost of finding browser bugs in production is 10-100x higher than
+finding them in CI.
+
+
+3. WHY THIS EXISTS
+================================================================================
+Historically, cross-browser testing was painful:
+- Selenium required separate WebDriver binaries per browser
+- Safari testing required a macOS machine
+- Browser version management was manual and fragile
+- Each browser had different wait/timing characteristics
+
+Playwright solved this by:
+1. Bundling all three browser engines with the library
+2. Using a single API for all browsers (same code, different engine)
+3. Providing `playwright install` to manage browser binaries
+4. Running WebKit on Linux/Windows (no macOS needed for Safari testing)
+
+
+4. INDUSTRY USAGE
+================================================================================
+STRATEGY 1 — CI/CD Matrix (The Industry Standard):
+  Don't run cross-browser tests locally. Configure your CI/CD pipeline
+  to run a matrix strategy — 3 parallel jobs, one per browser:
+
+  strategy:
+    matrix:
+      browser: [chromium, firefox, webkit]
+  steps:
+    - run: pytest --browser ${{ matrix.browser }}
+
+  This gives you:
+  - 3x parallel execution (each browser runs simultaneously)
+  - No local machine burden
+  - Clear per-browser reports
+
+STRATEGY 2 — CLI Flag (For Local Debugging):
+  # Run against a specific browser
+  pytest --browser chromium
+  pytest --browser firefox
+  pytest --browser webkit
+
+  # Run against multiple browsers (sequential, slower)
+  pytest --browser chromium --browser firefox
+
+STRATEGY 3 — Parameterized Fixture (Rarely Used):
+  @pytest.fixture(params=["chromium", "firefox", "webkit"])
+  def browser(request, playwright_instance):
+      b = getattr(playwright_instance, request.param).launch()
+      yield b
+      b.close()
+
+  This runs every test 3 times — once per browser. It works, but it's
+  3x slower locally and harder to debug than CI matrix strategy.
+
+INDUSTRY PRIORITY ORDER:
+  1. Chromium — 65% market share, test everything here
+  2. WebKit — Safari users are high-value (macOS/iOS)
+  3. Firefox — ~3% market share, but important for accessibility
+
+80/20 RULE:
+  Run ALL tests on Chromium. Run SMOKE tests on Firefox + WebKit.
+  This catches 95% of cross-browser issues at 1/3 the cost.
+
+
+5. INTERNAL WORKING
+================================================================================
+How Playwright handles different browsers:
+
+PLAYWRIGHT'S BROWSER PROTOCOL:
+  - Chromium: Chrome DevTools Protocol (CDP)
+  - Firefox: Custom Playwright protocol (patched Firefox)
+  - WebKit: Custom Playwright protocol (patched WebKit)
+
+  Playwright maintains patched versions of Firefox and WebKit to provide
+  a consistent API. This is why `playwright install` downloads specific
+  browser builds — they're Playwright's custom builds, not stock browsers.
+
+  playwright.chromium.launch()    → Downloads/runs Playwright's Chromium
+  playwright.firefox.launch()     → Downloads/runs Playwright's Firefox
+  playwright.webkit.launch()      → Downloads/runs Playwright's WebKit
+
+WHAT DIFFERS BETWEEN BROWSERS:
+  The Playwright API is identical across all browsers. But the underlying
+  engines may differ in:
+  - Rendering (CSS, fonts, layout)
+  - JavaScript engine (V8 vs SpiderMonkey vs JSC)
+  - Network handling (HTTP/2 behavior, caching)
+  - Security policies (CORS, cookie handling)
+  - Performance characteristics
+
+BROWSER INSTALL:
+  playwright install                   # Install all browsers
+  playwright install chromium          # Install only Chromium
+  playwright install --with-deps      # Install + system dependencies
+                                       # (needed in CI/Docker)
+
+6. CORE CONCEPTS
+================================================================================
+DEVICE EMULATION:
+  Playwright can emulate mobile devices — viewport, user agent, touch
+  events, pixel ratio — without needing real devices or emulators.
+
+  from playwright.sync_api import sync_playwright
+
+  with sync_playwright() as p:
+      # Emulate iPhone 13
+      iphone = p.devices["iPhone 13"]
+      browser = p.webkit.launch()
+      context = browser.new_context(**iphone)
+      page = context.new_page()
+      page.goto("https://example.com")
+      # Page renders as if on an iPhone 13
+
+  Available devices include:
+    - "iPhone 13", "iPhone 13 Pro Max"
+    - "Pixel 5", "Galaxy S8"
+    - "iPad Pro", "iPad Mini"
+    - Desktop browsers with HiDPI (2x pixel ratio)
+
+CUSTOM VIEWPORT:
+  context = browser.new_context(
+      viewport={"width": 375, "height": 812},     # iPhone X dimensions
+      device_scale_factor=3,                        # Retina display
+      is_mobile=True,                               # Enable mobile behavior
+      has_touch=True,                               # Enable touch events
+      user_agent="Mozilla/5.0 (iPhone; CPU...)"     # Mobile user agent
+  )
+
+COLOR SCHEME TESTING:
+  # Test dark mode
+  context = browser.new_context(color_scheme="dark")
+  # Test light mode
+  context = browser.new_context(color_scheme="light")
+
+TIMEZONE AND LOCALE:
+  context = browser.new_context(
+      locale="fr-FR",                    # French locale
+      timezone_id="Europe/Paris",        # Paris timezone
+  )
+  # Dates, numbers, and currency will render in French format
+
+
+7. PRODUCTION BEST PRACTICES
+================================================================================
+CI MATRIX IS KING:
+  Never run all browsers locally. Use CI matrix:
+  - Faster (parallel jobs)
+  - Consistent (same environment)
+  - Cheaper (no local CPU burn)
+
+SELECTIVE CROSS-BROWSER:
+  Not every test needs to run on all browsers:
+  - Smoke suite: Run on ALL browsers (critical paths)
+  - Regression suite: Run on Chromium ONLY (80/20 rule)
+  - Visual tests: Run on ALL browsers (rendering differences)
+
+BROWSER-SPECIFIC SKIPS:
+  @pytest.mark.skipif(
+      os.environ.get("BROWSER") == "webkit",
+      reason="WebKit doesn't support this Web API"
+  )
+  def test_clipboard_api():
+      ...
+
+BROWSER INSTALL IN CI:
+  # DON'T: Install all browsers (wastes time + bandwidth)
+  playwright install --with-deps
+
+  # DO: Install only what the matrix job needs
+  playwright install --with-deps ${{ matrix.browser }}
+
+
+8. FRAMEWORK DESIGN CONSIDERATIONS
+================================================================================
+OUR FRAMEWORK'S APPROACH:
+  We use the CI matrix strategy in .github/workflows/playwright.yml:
+
+  strategy:
+    fail-fast: false               # Don't cancel other browsers if one fails
+    matrix:
+      browser: [chromium, firefox, webkit]
+
+  Each matrix job:
+  1. Installs only its assigned browser
+  2. Runs full test suite with --browser flag
+  3. Generates a browser-specific HTML report
+  4. Uploads artifacts with browser name in the filename
+
+  fail-fast: false is critical — if Chromium tests fail, you still want
+  to know if Firefox/WebKit have their own issues.
+
+LOCAL DEVELOPMENT:
+  Locally, tests default to Chromium via config. You can override:
+  - Via CLI: pytest --browser firefox
+  - Via environment: Set browser in environments/dev.json
+  - Via env var: BROWSER=firefox pytest
+
+COST OF CROSS-BROWSER IN CI:
+  3 browser matrix × 50 tests = 150 test executions per PR
+  With -n auto: ~5 minutes per browser job
+  Total wall-clock time: ~5 minutes (all 3 run in parallel)
+
+
+9-15. DEBUGGING / TROUBLESHOOTING / SUMMARY
+================================================================================
+DEBUGGING BROWSER-SPECIFIC FAILURES:
+  # Step 1: Run failing test with the specific browser
+  pytest tests/test_file.py::test_name --browser webkit -v
+
+  # Step 2: Run in headed mode to watch the behavior
+  pytest tests/test_file.py::test_name --browser webkit --headed
+
+  # Step 3: Use trace to capture DOM differences
+  # Compare traces between browsers
+
+COMMON CROSS-BROWSER ISSUES:
+  - WebKit: Stricter CSS parsing, different scroll behavior
+  - Firefox: Different date formatting, stricter CORS
+  - Chromium: Most permissive, things "just work" here but not elsewhere
+  - All: Font rendering differences (pixel-level, usually not test-breaking)
+
+WHEN TESTS FAIL ON ONE BROWSER ONLY:
+  1. Is it a real bug? → File it with the product team
+  2. Is it a test bug? → Fix the locator/assertion
+  3. Is it a known browser limitation? → Skip with reason
+
+KEY TAKEAWAYS:
+  1. Playwright bundles Chromium, Firefox, and WebKit — test Safari on Linux
+  2. CI matrix strategy is the industry standard for cross-browser testing
+  3. 80/20 rule: All tests on Chromium, smoke tests on Firefox + WebKit
+  4. Device emulation replaces real device farms for responsive testing
+  5. fail-fast: false in CI ensures all browsers report results
+  6. Install only the browser you need in each CI job
+  7. Cross-browser testing catches the bugs users would find first

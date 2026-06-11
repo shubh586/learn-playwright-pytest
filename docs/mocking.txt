@@ -1,0 +1,86 @@
+================================================================================
+TOPIC 23: MOCKING
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Mocking replaces real objects with controlled substitutes during testing.
+In automation frameworks, mocking is used to:
+- Isolate code from external dependencies (databases, APIs, file systems)
+- Control return values for specific test scenarios
+- Verify that functions were called with expected arguments
+- Test error handling without triggering real errors
+
+Python's unittest.mock module is the standard for mocking.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without mocking:
+- Tests depend on external services (network, database)
+- Can't test error scenarios (can't make a real server return 500)
+- Tests are slow (waiting for real I/O)
+- Tests are non-deterministic (external data changes)
+
+WHEN TO MOCK in automation frameworks:
+- Config loading (test with different configurations)
+- API responses (test UI behavior with specific data)
+- File system operations (test file upload without real files)
+- Time-dependent code (test date-based logic)
+
+WHEN NOT TO MOCK:
+- Page object interactions (test real browser behavior)
+- End-to-end flows (the point is to test real integration)
+
+
+3-6. CORE CONCEPTS
+================================================================================
+UNITTEST.MOCK CORE:
+  from unittest.mock import Mock, patch, MagicMock
+
+MOCK OBJECTS:
+  mock_api = Mock()
+  mock_api.get_user.return_value = {"name": "John", "id": 1}
+  result = mock_api.get_user(1)
+  assert result["name"] == "John"
+  mock_api.get_user.assert_called_once_with(1)
+
+PATCH DECORATOR:
+  @patch("utils.config_reader.load_config")
+  def test_with_mock_config(mock_load):
+      mock_load.return_value = {"base_url": "http://test.com"}
+      config = load_config("dev")
+      assert config["base_url"] == "http://test.com"
+
+PATCH CONTEXT MANAGER:
+  def test_with_context_manager():
+      with patch("api.users_api.requests.get") as mock_get:
+          mock_get.return_value.status_code = 200
+          mock_get.return_value.json.return_value = {"id": 1}
+          # ... test code
+
+SIDE EFFECTS (simulate errors):
+  mock_api.get_user.side_effect = ConnectionError("Network unreachable")
+  with pytest.raises(ConnectionError):
+      mock_api.get_user(1)
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+DO:
+  - Mock at the boundary (network calls, file I/O, external services)
+  - Use patch() on the import path WHERE IT'S USED, not where defined
+  - Verify mock calls with assert_called_once_with()
+  - Use side_effect for error scenario testing
+
+DON'T:
+  - Don't mock Playwright page interactions (defeats the purpose)
+  - Don't over-mock — if everything is mocked, you're testing nothing
+  - Don't mock internal implementation details
+
+KEY TAKEAWAYS:
+  1. Mock = controlled substitute for real objects
+  2. patch() replaces objects during test execution
+  3. side_effect simulates errors and exceptions
+  4. Mock at boundaries, not internal implementation
+  5. In UI automation, mocking is for utilities/config, not for browser actions

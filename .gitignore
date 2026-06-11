@@ -1,0 +1,65 @@
+# ============================
+# Generated Test Artifacts
+# ============================
+reports/
+logs/
+screenshots/
+traces/
+
+# ============================
+# Python
+# ============================
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+
+# ============================
+# Virtual Environment
+# ============================
+venv/
+.venv/
+env/
+
+# ============================
+# IDE
+# ============================
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ============================
+# OS
+# ============================
+.DS_Store
+Thumbs.db
+
+# ============================
+# Environment Variables
+# ============================
+.env
+.env.local
+
+# ============================
+# Allure Results
+# ============================
+allure-results/
+allure-report/
+
+# ============================
+# Pytest Cache
+# ============================
+.pytest_cache/
+
+# ============================
+# Coverage
+# ============================
+htmlcov/
+.coverage
+coverage.xml

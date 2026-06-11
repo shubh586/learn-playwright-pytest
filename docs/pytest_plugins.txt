@@ -1,0 +1,275 @@
+================================================================================
+TOPIC 29: PYTEST PLUGINS
+================================================================================
+
+1. OVERVIEW
+================================================================================
+PyTest is minimal by design — its core only handles test discovery,
+execution, and reporting. Its real power comes from its massive plugin
+ecosystem. There are 1000+ plugins on PyPI, covering everything from
+parallel execution to code coverage to random ordering.
+
+In a production framework, you don't write custom code for common tasks.
+You use battle-tested plugins. The difference between a junior and senior
+SDET is often knowing WHICH plugins to use and HOW to configure them.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without plugins:
+- You write custom parallel execution logic (bugs, maintenance)
+- You build your own retry mechanism (fragile, incomplete)
+- You create bespoke reporting tools (reinventing the wheel)
+- You manually manage environment variables (error-prone)
+- You spend weeks building what exists as a pip install
+
+Every custom solution you write is code you must maintain. Plugins are
+maintained by the community, tested by thousands of users, and updated
+regularly.
+
+
+3. WHY THIS EXISTS
+================================================================================
+PyTest's plugin architecture is based on pluggy — a hook-based plugin
+system. Every part of PyTest's lifecycle is exposed as a hook that plugins
+can intercept:
+
+  pytest_collection_modifyitems   → Modify collected tests
+  pytest_runtest_setup            → Before test setup
+  pytest_runtest_call             → During test execution
+  pytest_runtest_teardown         → After test teardown
+  pytest_runtest_makereport       → Generate test report
+  pytest_sessionfinish            → After all tests complete
+
+Any conftest.py is itself a plugin. When you add hooks to conftest.py,
+you're using the same mechanism that third-party plugins use.
+
+
+4. INDUSTRY USAGE
+================================================================================
+MUST-KNOW PLUGINS FOR AUTOMATION ENGINEERS:
+
+1. pytest-xdist (Parallel Execution)
+   Install: pip install pytest-xdist
+   Usage:   pytest -n auto
+   Why:     Distributes tests across CPU cores. Cuts 2-hour suites to
+            15 minutes. Essential for any suite > 50 tests.
+   Details: See Topic 25.
+
+2. pytest-rerunfailures (Retry Flaky Tests)
+   Install: pip install pytest-rerunfailures
+   Usage:   pytest --reruns 2 --reruns-delay 1
+   Why:     Automatically retries failed tests. Prevents flaky tests from
+            blocking CI pipelines. Industry standard.
+   Details: See Topic 27.
+
+3. pytest-html (HTML Reports)
+   Install: pip install pytest-html
+   Usage:   pytest --html=report.html --self-contained-html
+   Why:     Generates a visual report stakeholders can read. Embed
+            screenshots, logs, and metadata.
+   Details: See Topic 28.
+
+4. allure-pytest (Enterprise Reporting)
+   Install: pip install allure-pytest
+   Usage:   pytest --alluredir=allure-results
+   Why:     Rich interactive dashboards with trends, categories,
+            and test history. The enterprise standard.
+   Details: See Topic 28.
+
+5. pytest-dotenv (Environment Variables)
+   Install: pip install pytest-dotenv
+   Usage:   Automatically loads .env file before tests run
+   Why:     Keeps secrets out of code and config files. Essential for
+            local development with API keys, database passwords, etc.
+
+6. pytest-cov (Code Coverage)
+   Install: pip install pytest-cov
+   Usage:   pytest --cov=src --cov-report=html
+   Why:     Measures which lines of code your tests exercise. More
+            useful for unit tests than E2E, but important to know.
+
+7. pytest-randomly (Random Test Order)
+   Install: pip install pytest-randomly
+   Usage:   pytest -p randomly (enabled by default when installed)
+   Why:     Runs tests in random order every time. Exposes hidden
+            dependencies between tests (e.g., Test B only passes if
+            Test A ran first). HIGHLY recommended for catching test
+            pollution.
+
+8. pytest-dependency (Test Dependencies)
+   Install: pip install pytest-dependency
+   Usage:   @pytest.mark.dependency(depends=["test_login"])
+   Why:     Makes Test B dependent on Test A. If A fails, B is skipped.
+            Generally an anti-pattern in UI testing, but useful for
+            sequential workflows like:
+            test_create_order → test_pay_order → test_verify_receipt
+
+9. pytest-timeout (Global Timeout)
+   Install: pip install pytest-timeout
+   Usage:   pytest --timeout=300 (5-minute max per test)
+   Why:     Prevents hung tests from blocking CI indefinitely. A test
+            stuck in an infinite loop will be killed after the timeout.
+
+10. pytest-playwright (Playwright Integration)
+    Install: pip install pytest-playwright
+    Usage:   Provides --browser, --headed, --base-url CLI flags
+    Why:     Official Playwright plugin for PyTest. Provides fixtures
+             for browser, context, and page out of the box.
+             Note: Our framework builds CUSTOM fixtures on top of these
+             for more control.
+
+
+5. INTERNAL WORKING
+================================================================================
+PLUGIN DISCOVERY:
+  PyTest discovers plugins in this order:
+  1. Built-in plugins (always loaded)
+  2. conftest.py files (local plugins, loaded by directory)
+  3. Installed packages (pip-installed plugins, via entry points)
+  4. -p command line option (manually specified plugins)
+
+  To see all active plugins:
+    pytest --trace-config
+
+  To disable a specific plugin:
+    pytest -p no:randomly     # Disable pytest-randomly
+    pytest -p no:html         # Disable pytest-html
+
+HOOK EXECUTION ORDER:
+  When multiple plugins define the same hook, PyTest calls them in
+  reverse registration order (last registered = first called).
+
+  You can control ordering with:
+    @pytest.hookimpl(tryfirst=True)     # Run this hook first
+    @pytest.hookimpl(trylast=True)      # Run this hook last
+    @pytest.hookimpl(hookwrapper=True)  # Wrap around other hooks
+
+CONFTEST AS PLUGIN:
+  Every conftest.py is automatically a plugin. This means you can use
+  any hook in conftest.py:
+
+  # conftest.py
+  def pytest_collection_modifyitems(items):
+      """Reorder tests: smoke first, then regression."""
+      smoke = [i for i in items if "smoke" in i.keywords]
+      others = [i for i in items if "smoke" not in i.keywords]
+      items[:] = smoke + others
+
+
+6. CORE CONCEPTS
+================================================================================
+VIEWING INSTALLED PLUGINS:
+  pytest --trace-config
+  # Shows: plugin name, source, hook implementations
+
+DISABLING PLUGINS:
+  pytest -p no:xdist          # Disable parallel execution
+  pytest -p no:rerunfailures  # Disable retries
+  pytest -p no:randomly       # Disable random ordering
+
+PLUGIN CONFIGURATION IN pytest.ini:
+  [pytest]
+  addopts =
+      -v
+      --strict-markers
+      --tb=short
+      # Plugins are configured via their own CLI flags
+      # which can be set in addopts
+
+WRITING A SIMPLE LOCAL PLUGIN (via conftest.py):
+  # conftest.py
+  import time
+
+  def pytest_runtest_call(item):
+      """Log how long each test takes."""
+      start = time.time()
+      yield
+      duration = time.time() - start
+      if duration > 10:
+          print(f"⚠️ SLOW TEST: {item.name} took {duration:.1f}s")
+
+
+7. PRODUCTION BEST PRACTICES
+================================================================================
+PIN VERSIONS:
+  Always pin plugin versions in requirements.txt:
+    pytest-xdist==3.8.0
+    pytest-rerunfailures==16.3
+  Unpinned versions can introduce breaking changes silently.
+
+MINIMAL PLUGIN SET:
+  Don't install plugins "just in case." Every plugin:
+  - Adds startup time
+  - Can conflict with other plugins
+  - Increases dependency surface area
+
+  Start with: xdist, rerunfailures, html, playwright
+  Add others only when you have a specific need.
+
+PLUGIN CONFLICTS:
+  Some plugins don't play well together:
+  - pytest-parallel + pytest-xdist (both try to parallelize)
+  - Multiple reporting plugins writing to the same file
+  - Plugins modifying the same hooks in conflicting ways
+
+  If you see unexpected behavior, disable plugins one by one:
+    pytest -p no:suspect_plugin
+
+TEST YOUR PLUGIN CONFIGURATION:
+  Run pytest --co (collect-only) to verify plugins aren't interfering
+  with test collection:
+    pytest --co -v
+    # Should list all expected tests
+
+
+8. FRAMEWORK DESIGN CONSIDERATIONS
+================================================================================
+OUR FRAMEWORK'S PLUGIN STACK:
+
+  REQUIRED (core functionality):
+    pytest-playwright     → Browser automation integration
+    pytest-xdist          → Parallel execution
+    pytest-rerunfailures  → Flaky test management
+    pytest-html           → HTML reporting
+
+  OPTIONAL (nice to have):
+    allure-pytest          → Enterprise reporting
+    pytest-dotenv          → .env file loading
+    pytest-randomly        → Random test ordering
+
+  EXCLUDED (not needed for our use case):
+    pytest-cov             → Code coverage (E2E tests don't measure coverage)
+    pytest-dependency      → Test ordering (anti-pattern for isolated tests)
+    pytest-parallel        → Conflicts with xdist
+
+  All plugins are listed in requirements.txt with pinned versions.
+  The CI pipeline uses all required plugins by default.
+
+
+9-15. DEBUGGING / TROUBLESHOOTING / SUMMARY
+================================================================================
+DEBUGGING PLUGIN ISSUES:
+  # See all active plugins and their hooks
+  pytest --trace-config
+
+  # Disable all third-party plugins
+  pytest -p no:xdist -p no:rerunfailures -p no:html -p no:randomly
+
+  # Run with only built-in plugins
+  pytest --override-ini="addopts="
+
+COMMON ISSUES:
+  - "Plugin not found" → Not installed in the virtual environment
+  - "Conflicting hooks" → Two plugins modifying the same behavior
+  - "Slow startup" → Too many plugins loading (check --trace-config)
+  - "Tests behave differently in CI" → Different plugin versions
+
+KEY TAKEAWAYS:
+  1. PyTest's power is in its plugin ecosystem — don't reinvent the wheel
+  2. Must-know plugins: xdist, rerunfailures, html, playwright, dotenv
+  3. Every conftest.py is a plugin — you can use hooks directly
+  4. Pin plugin versions in requirements.txt
+  5. Keep your plugin set minimal — each one adds complexity
+  6. Use --trace-config to see what's loaded
+  7. Disable suspect plugins with -p no:name when debugging

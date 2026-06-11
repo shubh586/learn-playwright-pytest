@@ -1,0 +1,87 @@
+================================================================================
+TOPIC 11: PLAYWRIGHT ASSERTIONS
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Playwright has its own assertion library via `expect()` that provides
+auto-retrying assertions. Unlike PyTest's `assert` (instant check),
+Playwright's `expect()` will RETRY the check until it passes or times out.
+
+This is critical for UI testing where element state changes asynchronously.
+
+  PyTest assert:    assert element.text() == "Hello"  ← checks once, may fail
+  Playwright expect: expect(element).to_have_text("Hello")  ← retries until true
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Web pages are asynchronous. After clicking "Submit":
+- The button text changes to "Loading..."
+- An API call fires
+- The response arrives (100-5000ms later)
+- The page updates with results
+
+Using `assert element.text() == "Success"` right after click will FAIL
+because the text hasn't changed yet. You'd need sleep() or manual waits.
+
+Playwright's expect() solves this by retrying automatically.
+
+
+3-6. WHY / INDUSTRY USAGE / INTERNAL WORKING / CORE CONCEPTS
+================================================================================
+expect() retries with 100ms intervals until:
+  - The assertion passes, OR
+  - The timeout expires (default: 5 seconds, configurable)
+
+ELEMENT ASSERTIONS:
+  expect(locator).to_be_visible()
+  expect(locator).to_be_hidden()
+  expect(locator).to_be_enabled()
+  expect(locator).to_be_disabled()
+  expect(locator).to_be_checked()
+  expect(locator).to_be_focused()
+  expect(locator).to_have_text("expected text")
+  expect(locator).to_have_value("input value")
+  expect(locator).to_have_attribute("href", "/dashboard")
+  expect(locator).to_have_class("active")
+  expect(locator).to_have_count(5)          # number of matching elements
+  expect(locator).to_contain_text("partial")
+
+PAGE ASSERTIONS:
+  expect(page).to_have_title("Dashboard")
+  expect(page).to_have_url("https://example.com/dashboard")
+  expect(page).to_have_url(re.compile(r".*/dashboard"))
+
+NEGATION:
+  expect(locator).not_to_be_visible()
+  expect(page).not_to_have_title("Login")
+
+CUSTOM TIMEOUT:
+  expect(locator).to_have_text("Done", timeout=10000)  # 10 seconds
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+RULE: Always use expect() for UI state assertions. Use assert for data.
+
+  expect(page).to_have_url("/dashboard")    ← Playwright (auto-retry)
+  assert response.status_code == 200         ← PyTest (instant check, for API data)
+
+DO:
+  - Use expect() for anything that might need time to update
+  - Set reasonable timeouts per assertion if defaults don't fit
+  - Use to_contain_text() for partial matches
+  - Use regex patterns for dynamic URLs: to_have_url(re.compile(...))
+
+DON'T:
+  - Don't use assert with element.text_content() (no retry)
+  - Don't use time.sleep() before assertions (fragile, slow)
+  - Don't set very long timeouts to hide flakiness
+
+KEY TAKEAWAYS:
+  1. expect() = auto-retrying assertion (for UI state)
+  2. assert = instant check (for data/API responses)
+  3. Never mix them up — expect() for elements, assert for values
+  4. Negation: not_to_be_visible(), not_to_have_text(), etc.
+  5. Default timeout: 5 seconds, configurable per assertion

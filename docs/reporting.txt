@@ -1,0 +1,293 @@
+================================================================================
+TOPIC 28: REPORTING (Allure & PyTest-HTML)
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Test reports transform raw console output into visual dashboards that
+stakeholders, PMs, and developers can actually understand. When a test
+fails, a good report shows the error message, a screenshot of the failure,
+execution time, and historical trends — not just "FAILED" in a terminal.
+
+There are two main reporting tools in the PyTest ecosystem:
+  1. pytest-html: Lightweight, generates a single self-contained HTML file
+  2. Allure Report: Enterprise-grade, generates rich interactive dashboards
+
+Both are complementary — pytest-html for quick local checks, Allure for
+CI/CD dashboards and team-wide visibility.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without proper reporting:
+- Developers dig through 10,000-line console logs to find failures
+- PMs ask "are the tests passing?" and get a 500-line terminal dump
+- Historical trends are invisible (is this test getting flakier over time?)
+- Failure artifacts (screenshots, traces) are disconnected from results
+- Cross-team communication about test health breaks down
+
+Console output tells you WHAT failed. Reports tell you WHAT failed, WHERE
+it failed, WHEN it started failing, and HOW to debug it.
+
+
+3. WHY THIS EXISTS
+================================================================================
+PyTest's default output is a terminal stream:
+  test_login.py::test_valid_login PASSED
+  test_login.py::test_invalid_login FAILED
+  ...
+  =================== 3 failed, 47 passed in 52.3s ===================
+
+This is fine for a developer running 5 tests locally. It's useless for:
+- A PM checking nightly regression results at 9 AM
+- A team of 20 engineers monitoring 500+ tests across 3 browsers
+- An on-call engineer debugging a production deployment gate
+
+Reports solve the communication gap between test execution and stakeholders.
+
+
+4. INDUSTRY USAGE
+================================================================================
+PYTEST-HTML — Quick & Simple:
+  Best for:
+  - Local development runs
+  - Small teams / small projects
+  - Quick feedback during development
+
+  Usage:
+    pytest --html=report.html --self-contained-html
+    # Generates a single HTML file with embedded CSS/JS
+    # Open in any browser — no server needed
+
+  Features:
+  - Pass/fail summary table
+  - Execution time per test
+  - Failure tracebacks embedded
+  - Test metadata (environment, plugins)
+  - Can be extended with hooks to embed screenshots
+
+ALLURE REPORT — Enterprise Standard:
+  Best for:
+  - CI/CD dashboards
+  - Large teams / large projects
+  - Historical trend tracking
+  - Management-facing reports
+
+  Usage:
+    # Step 1: Generate raw results
+    pytest --alluredir=allure-results
+
+    # Step 2: View the report (starts a local web server)
+    allure serve allure-results
+
+    # Step 3: Generate static HTML (for hosting)
+    allure generate allure-results -o allure-report
+
+  Features:
+  - Interactive dashboard with charts
+  - Test categorization (Epics → Features → Stories)
+  - Severity levels (Blocker, Critical, Normal, Minor, Trivial)
+  - Historical trends (when was this test last green?)
+  - Attached screenshots, videos, logs per test
+  - Environment comparison (dev vs staging vs prod)
+  - Retry/flakiness tracking built in
+
+
+5. INTERNAL WORKING
+================================================================================
+PYTEST-HTML INTERNALS:
+  The plugin hooks into PyTest's reporting system:
+  1. Collects test results via pytest_runtest_makereport hook
+  2. Stores metadata (duration, outcome, traceback)
+  3. At session end, renders an HTML template with all results
+  4. --self-contained-html inlines all CSS/JS (no external files)
+
+  The report is generated AFTER all tests complete.
+  If pytest crashes mid-run, you may get a partial or empty report.
+
+ALLURE INTERNALS:
+  Allure works in two phases:
+
+  Phase 1 — Data Collection (during pytest run):
+    allure-pytest writes JSON files to the --alluredir directory.
+    One JSON file per test: contains status, duration, steps, attachments.
+
+  Phase 2 — Report Generation (after pytest run):
+    The `allure` CLI reads the JSON files and generates an interactive
+    HTML/JS dashboard. This requires Java (Allure is a Java application).
+
+  allure-results/
+    ├── abc123-result.json        # Test result
+    ├── def456-result.json        # Test result
+    ├── attachment-1.png          # Screenshot
+    └── environment.properties    # Environment info
+
+JUNIT XML (The Universal Format):
+  pytest --junitxml=report.xml
+  JUnit XML is the universal format understood by ALL CI tools:
+  - GitHub Actions (test annotations in PR)
+  - Jenkins (Test Results tab)
+  - GitLab CI (Test Reports)
+  - Azure DevOps (Test Analytics)
+
+
+6. CORE CONCEPTS
+================================================================================
+PYTEST-HTML — BASIC USAGE:
+  pytest --html=report.html --self-contained-html
+
+PYTEST-HTML — EMBEDDING SCREENSHOTS ON FAILURE:
+  In conftest.py, hook into the report to attach screenshots:
+
+  @pytest.hookimpl(hookwrapper=True)
+  def pytest_runtest_makereport(item, call):
+      outcome = yield
+      report = outcome.get_result()
+      extras = getattr(report, "extras", [])
+
+      if report.when == "call" and report.failed:
+          page = item.funcargs.get("page")
+          if page:
+              screenshot = page.screenshot()
+              extras.append(pytest_html.extras.png(screenshot))
+      report.extras = extras
+
+ALLURE — ANNOTATIONS:
+  import allure
+
+  @allure.epic("E-Commerce")
+  @allure.feature("Checkout")
+  @allure.story("Payment Processing")
+  @allure.severity(allure.severity_level.CRITICAL)
+  def test_credit_card_payment():
+      with allure.step("Navigate to checkout"):
+          page.goto("/checkout")
+      with allure.step("Enter payment details"):
+          page.fill("#card-number", "4111111111111111")
+      with allure.step("Submit payment"):
+          page.click("#pay-now")
+
+ALLURE — ATTACHING ARTIFACTS:
+  # Attach a screenshot
+  allure.attach(
+      page.screenshot(),
+      name="failure_screenshot",
+      attachment_type=allure.attachment_type.PNG
+  )
+
+  # Attach a text log
+  allure.attach(
+      "API response: 200 OK",
+      name="api_response",
+      attachment_type=allure.attachment_type.TEXT
+  )
+
+  # Attach a JSON payload
+  allure.attach(
+      json.dumps(response_data, indent=2),
+      name="response_body",
+      attachment_type=allure.attachment_type.JSON
+  )
+
+JUNIT XML — CI INTEGRATION:
+  pytest --junitxml=report.xml
+
+  In GitHub Actions, this creates inline annotations on the PR:
+  ❌ test_login.py::test_invalid_credentials  FAILED
+     AssertionError: Expected "Error" but got "Success"
+
+
+7. PRODUCTION BEST PRACTICES
+================================================================================
+USE BOTH PYTEST-HTML AND JUNIT XML IN CI:
+  pytest tests/ \
+    --html=reports/report.html --self-contained-html \
+    --junitxml=reports/junit.xml
+
+  HTML for human-readable reports.
+  JUnit XML for CI tool integration (annotations, dashboards).
+
+ALLURE FOR ENTERPRISE:
+  If your team is > 5 engineers, invest in Allure:
+  1. Host reports on a static server (S3, GitHub Pages)
+  2. Link reports in PRs and Slack channels
+  3. Track historical trends to catch increasing flakiness
+
+REPORT NAMING IN CI MATRIX:
+  When running cross-browser tests, include the browser in the filename:
+    --html=reports/report-${BROWSER}.html
+  This prevents browser jobs from overwriting each other's reports.
+
+ARTIFACT UPLOAD (ALWAYS):
+  In CI, ALWAYS upload reports — even (especially) when tests pass:
+  - uses: actions/upload-artifact@v4
+    if: always()
+    with:
+      name: test-reports
+      path: reports/
+
+KEEP REPORTS LIGHTWEIGHT:
+  - --self-contained-html inlines everything (larger file, but portable)
+  - Don't attach screenshots for passing tests (bloats the report)
+  - Set retention-days in CI to auto-delete old artifacts
+
+
+8. FRAMEWORK DESIGN CONSIDERATIONS
+================================================================================
+OUR FRAMEWORK'S REPORTING SETUP:
+
+  CI Pipeline (playwright.yml):
+    pytest tests/ \
+      --html=reports/report-${{ matrix.browser }}.html \
+      --self-contained-html
+
+  Report artifacts uploaded with 7-day retention.
+  reports/ directory is gitignored (generated, not committed).
+
+  Screenshot-on-failure hook in conftest.py:
+    The pytest_runtest_makereport hook captures a screenshot when a test
+    fails and saves it to screenshots/. This pairs with the HTML report
+    for complete failure context.
+
+  For Allure (optional enhancement):
+    pytest --alluredir=allure-results
+    allure generate allure-results -o allure-report
+    # Host allure-report/ on S3 or GitHub Pages
+
+WHY WE USE PYTEST-HTML BY DEFAULT:
+  - Zero external dependencies (no Java required)
+  - Self-contained HTML works offline
+  - Good enough for small-to-medium teams
+  - Allure can be added later without changing tests
+
+
+9-15. DEBUGGING / TROUBLESHOOTING / SUMMARY
+================================================================================
+COMMON ISSUES:
+  - "Report not generated" → pytest crashed before session end
+  - "Empty report" → No tests collected (check test discovery)
+  - "Screenshots missing" → Hook not capturing page fixture
+  - "Allure won't start" → Java not installed (Allure requires JRE)
+
+VIEWING REPORTS:
+  # pytest-html: Just open the file
+  open reports/report.html
+
+  # Allure: Start a local server
+  allure serve allure-results
+
+  # Allure: Generate static files (for hosting)
+  allure generate allure-results -o allure-report
+
+DEBUGGING REPORT HOOKS:
+  # Check if your hooks are running
+  pytest --co -v    # Collect-only mode (shows what would run)
+
+KEY TAKEAWAYS:
+  1. pytest-html for quick local reports, Allure for enterprise dashboards
+  2. JUnit XML is the universal format for CI tool integration
+  3. Always attach screenshots on failure — in the report, not just on disk
+  4. Upload reports in CI with if: always() (especially on failure)
+  5. Name reports per browser when using matrix strategy
+  6. Allure annotations (@allure.feature, @allure.step) create rich reports
+  7. Reports bridge the gap between developers and stakeholders

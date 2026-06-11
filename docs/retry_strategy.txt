@@ -1,0 +1,277 @@
+================================================================================
+TOPIC 27: RETRY STRATEGY & FLAKINESS MANAGEMENT
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Flaky tests are tests that pass and fail intermittently without any code
+change. They are the #1 enemy of test automation at scale. A suite of 500
+tests with a 1% individual flakiness rate will fail on almost EVERY run
+(99.4% probability of at least one failure).
+
+Retry strategy is the practice of automatically re-running failed tests
+before marking them as truly failed. It's a safety net, not a solution —
+the goal is to prevent flaky tests from blocking the CI pipeline while
+giving teams time to investigate root causes.
+
+The standard tool is `pytest-rerunfailures`.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without retry strategy:
+- A single flaky test blocks the entire CI pipeline
+- Developers lose trust in the test suite ("just re-run it")
+- Merge queues stall because builds keep failing
+- Teams start ignoring test failures entirely
+
+The math of flakiness:
+  500 tests, each 99% reliable individually
+  P(all pass) = 0.99^500 = 0.66% chance of a green build
+  → Your build will fail 99.3% of the time due to flakiness alone
+
+With 1 retry:
+  P(flaky test fails twice) = 0.01 × 0.01 = 0.0001 (per test)
+  P(all pass with retry) = (1 - 0.0001)^500 = 95.1% green build
+  → One retry turns a 0.66% green rate into 95.1%
+
+This is why every serious team uses retries.
+
+
+3. WHY THIS EXISTS
+================================================================================
+UI tests interact with real browsers, real networks, and real servers.
+Flakiness sources are endless:
+
+INFRASTRUCTURE:
+  - Network blips (DNS timeout, slow response)
+  - CI runner CPU contention (browser renders slower)
+  - Docker container resource limits
+
+BROWSER:
+  - Animation timing differences
+  - Font loading delays
+  - Service Worker caching behavior
+  - GPU rendering differences between CI and local
+
+APPLICATION:
+  - Third-party scripts (analytics, ads, chat widgets) loading slowly
+  - Backend cold starts (Lambda/serverless)
+  - Database connection pool exhaustion under load
+
+Retries exist because eliminating ALL flakiness sources is impossible
+in real-world environments.
+
+
+4. INDUSTRY USAGE
+================================================================================
+HOW TEAMS IMPLEMENT RETRIES:
+
+BASIC RETRY (Most Common):
+  pytest --reruns 2 --reruns-delay 1
+  # Failed tests are retried up to 2 times
+  # 1 second delay between retries
+  # Test is "passed" if it passes on any attempt
+
+SELECTIVE RETRY (Mark Specific Tests):
+  @pytest.mark.flaky(reruns=3, reruns_delay=2)
+  def test_slow_network_call():
+      ...
+  # Only this test retries, with specific settings
+
+CI CONFIGURATION:
+  # In CI, always use retries
+  pytest --reruns 2 --reruns-delay 1 --html=report.html
+
+  # Locally, DON'T use retries (you want to see failures)
+  pytest -v
+
+FLAKINESS TRACKING:
+  Google tracks flaky tests in a dashboard. Tests that pass on retry
+  are marked "flaky" in the report. If a test is flaky >5% of the time,
+  it gets quarantined.
+
+QUARANTINE PATTERN:
+  @pytest.mark.skip(reason="FLAKY: Ticket JIRA-1234 — Investigating")
+  def test_intermittent_timeout():
+      ...
+  # Test is excluded from CI until the root cause is fixed
+
+
+5. INTERNAL WORKING
+================================================================================
+How pytest-rerunfailures works:
+
+Step 1: TEST RUNS
+  PyTest executes test_checkout() → FAILS
+
+Step 2: RERUN CHECK
+  Plugin checks: Is --reruns > 0? Attempts remaining?
+  If yes: Schedule a rerun.
+
+Step 3: DELAY
+  Wait --reruns-delay seconds (prevents hitting the same transient issue).
+
+Step 4: RERUN
+  PyTest re-executes test_checkout() → PASSES
+
+Step 5: REPORT
+  Test is marked as "RERUN" (not "PASSED" or "FAILED").
+  In pytest-html report, you'll see:
+    test_checkout  RERUN  (attempt 1: FAIL, attempt 2: PASS)
+
+REPORT CLASSIFICATION:
+  - PASSED: Passed on first attempt (ideal)
+  - RERUN: Failed initially, passed on retry (flaky — investigate)
+  - FAILED: Failed on ALL attempts (real failure)
+
+INTERACTION WITH FIXTURES:
+  On rerun, the test's function-scoped fixtures are torn down and
+  recreated. Session-scoped fixtures are NOT recreated.
+  This means: browser stays open, but the page/context is fresh.
+
+
+6. CORE CONCEPTS
+================================================================================
+INSTALLATION:
+  pip install pytest-rerunfailures
+
+CLI FLAGS:
+  --reruns N              # Maximum number of retries
+  --reruns-delay N        # Seconds to wait between retries
+  --only-rerun REGEX      # Only retry tests matching the regex
+  --rerun-except REGEX    # Don't retry tests matching the regex
+
+EXAMPLES:
+  # Retry all failures twice, 1 second delay
+  pytest --reruns 2 --reruns-delay 1
+
+  # Only retry timeout-related failures
+  pytest --reruns 2 --only-rerun "TimeoutError"
+
+  # Retry everything EXCEPT assertion errors (those are real bugs)
+  pytest --reruns 2 --rerun-except "AssertionError"
+
+MARKER-BASED RETRY:
+  @pytest.mark.flaky(reruns=3, reruns_delay=2)
+  def test_external_api_call():
+      """This test hits a flaky external API."""
+      response = api.get_users()
+      assert response.status_code == 200
+
+CONDITIONAL RETRY:
+  @pytest.mark.flaky(
+      reruns=2,
+      condition=sys.platform == "linux",
+      reason="Flaky on Linux CI runners"
+  )
+  def test_font_rendering():
+      ...
+
+
+7. PRODUCTION BEST PRACTICES
+================================================================================
+THE FLAKINESS MINDSET:
+  1. NEVER hide flakiness: Retries are a band-aid, not a cure.
+  2. ALWAYS track: Every "RERUN" in your report is a ticking time bomb.
+  3. SET a threshold: If a test is flaky >3% of runs, quarantine it.
+  4. FIX root causes: Don't just add more retries.
+
+RETRY COUNT GUIDELINES:
+  - --reruns 1: Good for stable suites (catches transient blips)
+  - --reruns 2: Standard for CI pipelines (covers most flakiness)
+  - --reruns 3+: Red flag — your tests have a deeper problem
+
+DELAY GUIDELINES:
+  - 0 seconds: Fine for assertion errors (unlikely to resolve with time)
+  - 1-2 seconds: Good for network/timing issues
+  - 5+ seconds: Indicates a systemic problem (slow server, resource leak)
+
+DIFFERENT STRATEGIES FOR DIFFERENT ENVIRONMENTS:
+  # CI: Use retries to keep pipeline green
+  pytest --reruns 2 --reruns-delay 1
+
+  # Local development: NO retries (see failures immediately)
+  pytest -v
+
+  # Nightly regression: No retries + flakiness tracking
+  pytest -v --junitxml=nightly-report.xml
+
+COMBINE WITH PLAYWRIGHT'S AUTO-RETRY:
+  Playwright's expect() assertions already retry for up to 5 seconds.
+  pytest-rerunfailures is a SECOND layer on top:
+
+  Layer 1: expect(locator).to_have_text("Hello")  → Retries for 5s
+  Layer 2: --reruns 1                               → Retries entire test
+
+  This two-layer approach catches both element-level and test-level issues.
+
+
+8. FRAMEWORK DESIGN CONSIDERATIONS
+================================================================================
+OUR FRAMEWORK'S APPROACH:
+  - CI: --reruns 1 (one retry per failed test)
+  - Local: No retries by default
+  - Reports: pytest-html shows RERUN status clearly
+
+  In .github/workflows/playwright.yml:
+    pytest tests/ --reruns 1 --reruns-delay 1
+
+WHY NOT --reruns 3 IN CI:
+  If a test needs 3+ retries to pass, it's unreliable and should be
+  quarantined. High retry counts mask real problems.
+
+WHAT TO DO WITH FLAKY TESTS:
+  1. Identify: Check HTML report for "RERUN" tests
+  2. Investigate: Is it timing? Network? Shared state?
+  3. Fix or quarantine:
+     - Timing → Add proper waits (expect() with custom timeout)
+     - Network → Mock the external call
+     - Shared state → Isolate test data
+     - Can't fix now → @pytest.mark.skip with JIRA ticket
+
+
+9-15. DEBUGGING / TROUBLESHOOTING / SUMMARY
+================================================================================
+DEBUGGING FLAKY TESTS:
+  # Step 1: Reproduce locally
+  for i in $(seq 1 20); do pytest tests/test_flaky.py -v; done
+  # If it fails in 20 runs, you've reproduced it
+
+  # Step 2: Run with trace to capture the failure
+  pytest tests/test_flaky.py --tracing on
+
+  # Step 3: Compare passing vs failing traces
+  playwright show-trace traces/passing.zip
+  playwright show-trace traces/failing.zip
+
+ROOT CAUSES AND FIXES:
+  CAUSE: Bad assertion (not auto-retrying)
+    BAD:  assert page.title() == "Home"
+    GOOD: expect(page).to_have_title("Home")
+
+  CAUSE: Hardcoded sleep
+    BAD:  time.sleep(5)
+    GOOD: page.wait_for_selector(".loaded")
+
+  CAUSE: Shared state between tests
+    BAD:  Tests sharing a database record
+    GOOD: Each test creates its own test data
+
+  CAUSE: Click before event listener attached
+    BAD:  page.click("#dynamic-btn")  # Might click too early
+    GOOD: page.get_by_role("button", name="Submit").click()
+          # Playwright auto-waits for actionability
+
+  CAUSE: Third-party scripts (analytics, ads)
+    FIX:  Block them in tests:
+          page.route("**/analytics.js", lambda route: route.abort())
+
+KEY TAKEAWAYS:
+  1. Flaky tests are inevitable in UI automation — retries are essential
+  2. pytest-rerunfailures adds retries at the test level
+  3. Use --reruns 1-2 in CI, no retries locally
+  4. Track RERUN tests — they indicate underlying problems
+  5. Quarantine tests that are consistently flaky (>3% failure rate)
+  6. Two-layer retry: Playwright expect() + pytest-rerunfailures
+  7. Fix root causes, don't just increase retry count

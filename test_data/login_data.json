@@ -1,0 +1,55 @@
+[
+    {
+        "username": "standard_user",
+        "password": "secret_sauce",
+        "expected_result": "success",
+        "description": "Valid standard user login"
+    },
+    {
+        "username": "locked_out_user",
+        "password": "secret_sauce",
+        "expected_result": "error",
+        "expected_error": "Sorry, this user has been locked out",
+        "description": "Locked out user rejected"
+    },
+    {
+        "username": "problem_user",
+        "password": "secret_sauce",
+        "expected_result": "success",
+        "description": "Problem user can login (but has UI glitches)"
+    },
+    {
+        "username": "performance_glitch_user",
+        "password": "secret_sauce",
+        "expected_result": "success",
+        "description": "Performance glitch user can login (slow)"
+    },
+    {
+        "username": "invalid_user",
+        "password": "secret_sauce",
+        "expected_result": "error",
+        "expected_error": "Username and password do not match",
+        "description": "Invalid username rejected"
+    },
+    {
+        "username": "standard_user",
+        "password": "wrong_password",
+        "expected_result": "error",
+        "expected_error": "Username and password do not match",
+        "description": "Wrong password rejected"
+    },
+    {
+        "username": "",
+        "password": "secret_sauce",
+        "expected_result": "error",
+        "expected_error": "Username is required",
+        "description": "Empty username shows validation error"
+    },
+    {
+        "username": "standard_user",
+        "password": "",
+        "expected_result": "error",
+        "expected_error": "Password is required",
+        "description": "Empty password shows validation error"
+    }
+]

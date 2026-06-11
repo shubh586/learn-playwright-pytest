@@ -1,0 +1,104 @@
+================================================================================
+TOPIC 19: LOGGING
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Logging in test automation captures a detailed timeline of what happened
+during test execution — page navigations, element interactions, API calls,
+fixture setup/teardown, and failures. When a test fails in CI at 3 AM,
+logs are your ONLY window into what went wrong.
+
+Production frameworks use Python's built-in logging module (not print())
+with structured output, log levels, and file rotation.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without proper logging:
+- Test failures in CI show only the assertion error, not the steps leading to it
+- Debugging requires re-running the test locally with breakpoints
+- Intermittent failures are impossible to diagnose without a timeline
+- print() statements get lost in pytest output and can't be filtered
+
+With logging:
+- Full execution timeline for every test (timestamped)
+- Filterable by level (DEBUG for deep investigation, INFO for normal)
+- Persisted to log files for post-mortem analysis
+- Structured format for log aggregation tools (ELK, Datadog)
+
+
+3. WHY THIS EXISTS
+================================================================================
+Python's logging module was designed for exactly this use case:
+- Hierarchical loggers (per module)
+- Multiple handlers (console + file simultaneously)
+- Log levels (DEBUG < INFO < WARNING < ERROR < CRITICAL)
+- Formatters (timestamp, level, module, message)
+- Log rotation (prevent disk exhaustion)
+
+
+4-6. CORE CONCEPTS
+================================================================================
+LOG LEVELS:
+  DEBUG    → Detailed diagnostic info (locator resolution, wait times)
+  INFO     → Normal operation (navigating, clicking, filling)
+  WARNING  → Something unexpected but recoverable (retry triggered)
+  ERROR    → Test failure or exception
+  CRITICAL → Framework-level failure (browser crash, config missing)
+
+PRODUCTION LOGGING PATTERN:
+  logger = logging.getLogger(__name__)
+
+  # In page objects:
+  logger.info(f"Navigating to: {url}")
+  logger.debug(f"Locator resolved: {locator}")
+
+  # In fixtures:
+  logger.info("Browser launched")
+  logger.error(f"Login failed for user: {username}")
+
+  # In tests:
+  logger.info(f"Verifying cart count is {expected}")
+
+LOGGER PER MODULE:
+  Each file gets its own logger via __name__:
+    pages/login_page.py   → logger name: "pages.login_page"
+    utils/data_loader.py  → logger name: "utils.data_loader"
+    conftest.py           → logger name: "conftest"
+
+  This lets you filter logs by module:
+    logging.getLogger("pages").setLevel(logging.DEBUG)
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+DO:
+  - Use logging.getLogger(__name__) in every module
+  - Log at INFO for user-visible actions (navigate, click, fill)
+  - Log at DEBUG for internal details (locator resolution, timing)
+  - Log at ERROR for failures with context
+  - Write logs to both console and file
+  - Use log rotation to prevent disk issues
+
+DON'T:
+  - NEVER use print() — it's not filterable, not timestamped
+  - Don't log sensitive data (passwords, tokens, PII)
+  - Don't log at DEBUG level in production CI (too noisy)
+  - Don't forget log rotation (CI runners have limited disk)
+
+PYTEST INTEGRATION:
+  pytest.ini:
+    log_cli = true
+    log_cli_level = INFO
+    log_cli_format = %(asctime)s [%(levelname)s] %(name)s: %(message)s
+
+  This makes logs appear in pytest output with --log-cli-level=INFO
+
+KEY TAKEAWAYS:
+  1. Use Python logging module, never print()
+  2. One logger per module via __name__
+  3. INFO for actions, DEBUG for details, ERROR for failures
+  4. Log to console AND file simultaneously
+  5. Enable log rotation for CI environments
+  6. pytest.ini configures log format for test output

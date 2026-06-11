@@ -1,0 +1,106 @@
+================================================================================
+TOPIC 6: CONFTEST.PY
+================================================================================
+
+1. OVERVIEW
+================================================================================
+conftest.py is PyTest's implicit plugin system. It's a special file that
+PyTest automatically discovers and loads — no import needed. Fixtures,
+hooks, and plugins defined in conftest.py are available to all tests in
+the same directory and below.
+
+The conftest hierarchy is your framework's fixture architecture.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without conftest.py:
+- Fixtures would need explicit imports in every test file
+- Shared setup logic would be duplicated across files
+- Hooks (screenshot on failure, logging) would require plugin packages
+- Test-level fixture scoping would be impossible
+
+
+3. WHY THIS EXISTS
+================================================================================
+conftest.py solves the "shared fixture" problem without imports.
+- Place a fixture in conftest.py → it's available to all sibling tests
+- No import statement needed — PyTest handles it automatically
+- Multiple conftest.py files create a hierarchy of fixture scopes
+
+
+4. INDUSTRY USAGE
+================================================================================
+Production conftest hierarchy:
+
+  conftest.py (ROOT)
+  ├── Session fixtures: config, browser, API client
+  ├── Global hooks: screenshot on failure, logging
+  └── Plugin imports
+
+  tests/conftest.py
+  ├── Shared test fixtures: test data factories
+  └── Common test utilities
+
+  tests/ui/conftest.py
+  ├── UI fixtures: page, context, authenticated_page
+  └── UI-specific hooks: visual comparison
+
+  tests/api/conftest.py
+  ├── API fixtures: http_client, auth_token
+  └── API-specific setup
+
+KEY RULES:
+  1. conftest.py is NOT imported — PyTest loads it automatically
+  2. You CANNOT import from conftest.py (it causes circular imports)
+  3. Fixtures in conftest are available to same-level and child directories
+  4. Parent conftest fixtures are inherited by child directories
+
+
+5. INTERNAL WORKING
+================================================================================
+PyTest conftest loading order:
+
+  1. Start at rootdir
+  2. Load rootdir/conftest.py
+  3. Walk into each test directory
+  4. Load conftest.py at each level (parent before child)
+  5. Child conftest can override parent fixtures (same name = override)
+
+Fixture resolution order (when test requests a fixture):
+  1. Check local conftest.py (same directory as test)
+  2. Check parent conftest.py
+  3. Walk up to root conftest.py
+  4. Check installed plugins
+  5. If not found → FIXTURE NOT FOUND error
+
+
+6-15. CORE CONCEPTS / BEST PRACTICES / SUMMARY
+================================================================================
+BEST PRACTICES:
+  - Root conftest.py: < 100 lines (delegate to fixtures/ modules)
+  - One conftest per test subdirectory
+  - Never import conftest.py — it's auto-loaded
+  - Use conftest for fixture REGISTRATION, not complex logic
+  - Complex fixture logic goes in fixtures/ modules
+
+CONFTEST AS PLUGIN:
+  conftest.py can define hooks, exactly like a PyTest plugin:
+    def pytest_collection_modifyitems(items):
+        # Reorder tests, add markers, etc.
+
+    def pytest_runtest_makereport(item, call):
+        # Capture failures, take screenshots, etc.
+
+FIXTURE OVERRIDE:
+  Parent conftest defines: base_url = "https://staging.example.com"
+  Child conftest defines:  base_url = "https://dev.example.com"
+  → Tests in child directory get the dev URL
+
+KEY TAKEAWAYS:
+  1. conftest.py = auto-loaded fixture + hook provider
+  2. Hierarchy: root → tests/ → tests/ui/ (inherited)
+  3. Never import conftest — PyTest loads it automatically
+  4. Keep it lean — delegate complex logic to fixtures/ modules
+  5. Can define hooks for cross-cutting concerns
+  6. Child conftest can override parent fixtures

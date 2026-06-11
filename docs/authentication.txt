@@ -1,0 +1,106 @@
+================================================================================
+TOPIC 16: AUTHENTICATION
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Authentication in test automation means handling login flows efficiently.
+The naive approach (login before every test) wastes 2-5 seconds per test.
+The production approach uses Playwright's storage state to save the
+authenticated session and reuse it across tests.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without auth optimization:
+  200 tests × 3 seconds login = 10 MINUTES wasted on login alone
+  Plus: login page failures break ALL tests, not just login tests.
+
+With storage state:
+  Login ONCE → save cookies/localStorage → inject into every test context
+  200 tests × 0ms login = 0 seconds wasted
+
+
+3. WHY THIS EXISTS
+================================================================================
+Playwright's storage state captures:
+  - All cookies
+  - All localStorage entries
+  - All sessionStorage entries
+
+This state can be saved to a JSON file and loaded into new contexts,
+completely bypassing the login UI.
+
+
+4-6. CORE CONCEPTS
+================================================================================
+STORAGE STATE APPROACH:
+
+  Step 1: Login once and save state
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto("/login")
+    page.fill("#username", "standard_user")
+    page.fill("#password", "secret_sauce")
+    page.click("#login-button")
+    page.wait_for_url("**/inventory.html")
+    context.storage_state(path="auth_state.json")
+
+  Step 2: Reuse state in every test
+    context = browser.new_context(storage_state="auth_state.json")
+    page = context.new_page()
+    page.goto("/inventory.html")  # Already logged in!
+
+FIXTURE PATTERN:
+  @pytest.fixture(scope="session")
+  def auth_state(browser, base_url):
+      context = browser.new_context()
+      page = context.new_page()
+      page.goto(f"{base_url}")
+      page.fill("#user-name", "standard_user")
+      page.fill("#password", "secret_sauce")
+      page.click("#login-button")
+      page.wait_for_url("**/inventory.html")
+      state = context.storage_state()
+      context.close()
+      return state
+
+  @pytest.fixture
+  def authenticated_page(browser, auth_state):
+      context = browser.new_context(storage_state=auth_state)
+      page = context.new_page()
+      yield page
+      context.close()
+
+MULTIPLE USERS:
+  @pytest.fixture(scope="session")
+  def admin_auth_state(browser): ...
+
+  @pytest.fixture(scope="session")
+  def viewer_auth_state(browser): ...
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+DO:
+  - Use storage state for auth (not re-login per test)
+  - Session-scoped auth state fixture (login once per run)
+  - Function-scoped page with injected auth state (isolated per test)
+  - Separate auth states for different user roles
+
+DON'T:
+  - Don't login via UI in every test (slow, fragile)
+  - Don't hardcode credentials in page objects
+  - Don't save auth state files to Git (may contain tokens)
+
+API-BASED AUTH (even faster):
+  Some teams skip the login UI entirely and use API calls to get auth
+  tokens, then inject them as cookies. This avoids any UI dependency
+  for authentication.
+
+KEY TAKEAWAYS:
+  1. storage_state() saves cookies + localStorage to JSON
+  2. browser.new_context(storage_state=...) restores the session
+  3. Login once per session, inject into every test context
+  4. Saves 2-5 seconds PER TEST in large suites
+  5. Separate auth states for different user roles

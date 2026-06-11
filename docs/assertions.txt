@@ -1,0 +1,217 @@
+================================================================================
+TOPIC 3: ASSERTIONS (PyTest)
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Assertions are the verdict mechanism of every test. They compare actual
+outcomes against expected outcomes. PyTest uses Python's built-in `assert`
+statement but rewrites it at import time to provide rich failure messages
+with introspection — showing exactly what values differed.
+
+Unlike unittest's self.assertEqual(), self.assertTrue(), etc., PyTest
+uses plain `assert` for everything. The framework handles the rest.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without proper assertions:
+- Tests pass when they shouldn't (false positives)
+- Failure messages don't tell you WHAT went wrong
+- Debugging requires re-running tests with print statements
+- Complex comparisons (dicts, lists) show unhelpful "AssertionError"
+
+unittest problem: self.assertEqual(a, b) gives "1 != 2" but not context.
+PyTest problem solved: assert a == b gives the full variable values,
+types, and diff for complex objects.
+
+
+3. WHY THIS EXISTS
+================================================================================
+PyTest's assertion rewriting was introduced because:
+- unittest's assertion methods (assertEqual, assertTrue, assertIn) are
+  verbose and hard to remember
+- Plain `assert` in Python gives terrible error messages by default
+- PyTest intercepts `assert` at import time and rewrites it to capture
+  intermediate values before comparison
+- This gives you the simplicity of `assert` with the diagnostics of
+  specialized assertion methods
+
+
+4. INDUSTRY USAGE
+================================================================================
+How companies use assertions:
+- Simple value assertions: assert response.status_code == 200
+- Collection assertions: assert "admin" in user.roles
+- Custom assertion messages for business context
+- Soft assertions (pytest-check plugin) for UI tests that should
+  report ALL failures, not just the first one
+- API response schema validation with assert + Pydantic models
+
+Anti-patterns in industry:
+- assert True  ← always passes, tests nothing
+- Catching exceptions inside tests instead of using pytest.raises
+- No assertion message on complex business logic checks
+- Asserting on implementation details instead of behavior
+
+
+5. INTERNAL WORKING
+================================================================================
+PyTest assertion rewriting:
+
+Step 1: When PyTest imports a test file, it intercepts the import
+Step 2: It parses the AST (Abstract Syntax Tree) of the file
+Step 3: It finds all `assert` statements
+Step 4: It rewrites them to capture intermediate values
+Step 5: On failure, it displays all captured values
+
+Example transformation:
+  YOUR CODE:     assert user.name == "John"
+  REWRITTEN TO:  (internally captures user.name value, then compares)
+  ON FAILURE:    AssertionError: assert 'Jane' == 'John'
+                   where 'Jane' = user.name
+
+For complex objects (dicts, lists), PyTest shows a diff:
+  assert {"a": 1, "b": 2} == {"a": 1, "b": 3}
+  Shows: E  Differing items: {'b': 2} != {'b': 3}
+
+IMPORTANT: Assertion rewriting only works in test files (test_*.py).
+Files imported by tests (utils, pages) use regular assert behavior.
+
+
+6. CORE CONCEPTS
+================================================================================
+BASIC ASSERTIONS:
+  assert value                    # truthy check
+  assert a == b                   # equality
+  assert a != b                   # inequality
+  assert a > b                    # comparison
+  assert a in collection          # membership
+  assert isinstance(obj, Type)    # type check
+
+ASSERTION MESSAGES:
+  assert a == b, f"Expected {b} but got {a} for user {user_id}"
+  Messages appear ONLY on failure — no performance cost on success.
+
+EXCEPTION ASSERTIONS:
+  with pytest.raises(ValueError):
+      int("not_a_number")
+
+  with pytest.raises(ValueError, match="invalid literal"):
+      int("not_a_number")
+
+APPROXIMATE ASSERTIONS (for floats):
+  assert 0.1 + 0.2 == pytest.approx(0.3)
+  assert [0.1, 0.2] == pytest.approx([0.1, 0.2], abs=1e-6)
+
+NONE/BOOL ASSERTIONS:
+  assert result is None          # identity check (use `is`, not `==`)
+  assert result is not None
+  assert result is True          # strict bool check
+
+
+7. PRODUCTION BEST PRACTICES
+================================================================================
+DO:
+  - Use descriptive assertion messages for business logic
+  - Use pytest.raises for expected exceptions
+  - Use pytest.approx for floating point comparisons
+  - Assert on behavior, not implementation
+  - One logical assertion per test (can be multiple assert statements
+    if they verify ONE behavior)
+
+DON'T:
+  - Don't use assert True / assert False without conditions
+  - Don't catch exceptions manually to assert on them
+  - Don't assert on internal state — assert on observable behavior
+  - Don't put assertions in fixtures (fixtures set up state, tests verify)
+  - Don't use bare except in tests — let PyTest handle failures
+
+ASSERTION PATTERN for API tests:
+  response = api_client.get("/users/1")
+  assert response.status_code == 200, f"API returned {response.status_code}"
+  data = response.json()
+  assert data["name"] == "John"
+  assert "email" in data
+
+
+8. FRAMEWORK DESIGN CONSIDERATIONS
+================================================================================
+CUSTOM ASSERTION HELPERS:
+  For repeated complex assertions, create helpers in utils/:
+
+  def assert_user_valid(user_dict):
+      assert "id" in user_dict, "User missing 'id' field"
+      assert "email" in user_dict, "User missing 'email' field"
+      assert "@" in user_dict["email"], f"Invalid email: {user_dict['email']}"
+
+  This keeps tests readable and assertions reusable.
+
+SOFT ASSERTIONS:
+  UI tests often need to check multiple elements on a page.
+  With hard assertions, the first failure stops the test.
+  With soft assertions (pytest-check), ALL failures are reported.
+
+  import pytest_check as check
+  check.equal(title, "Dashboard")
+  check.is_true(sidebar.is_visible())
+  check.equal(username, "John")
+  # All three are checked, even if the first fails
+
+
+9. DEBUGGING GUIDE
+================================================================================
+SYMPTOM: "AssertionError" with no useful message
+  FIX: Add assertion message: assert x == y, f"Got {x}, expected {y}"
+
+SYMPTOM: Assert passes but behavior is wrong
+  DEBUG: Print the actual value — maybe it's the wrong type
+  DEBUG: assert type(result) == expected_type
+
+SYMPTOM: Floating point assertion fails (0.30000000000000004 != 0.3)
+  FIX: Use pytest.approx(0.3)
+
+USEFUL FLAGS:
+  pytest -v          → verbose (shows each test result)
+  pytest -vv         → extra verbose (shows full diffs for assertions)
+  pytest --tb=long   → full tracebacks
+  pytest --tb=short  → condensed tracebacks (best for CI)
+  pytest -l          → show local variables in tracebacks
+
+
+10. TROUBLESHOOTING GUIDE
+================================================================================
+ISSUE: Assertion rewriting not working (getting basic AssertionError)
+  CAUSE: File is not a test file (not matching test_*.py)
+  FIX: Assertions in utils/ or pages/ won't be rewritten. This is expected.
+       Move complex assertions to test files, or use explicit messages.
+
+ISSUE: Dict comparison shows unhelpful diff
+  CAUSE: Very large dicts
+  FIX: Use pytest -vv for full diff, or assert specific keys individually
+
+ISSUE: Exception assertion not catching the exception
+  CAUSE: Wrong exception type in pytest.raises()
+  FIX: Check the actual exception type with a try/except first
+
+
+11. COMMON PRODUCTION FAILURES
+================================================================================
+SCENARIO: Test always passes but shouldn't
+  A developer wrote: assert response  (checking if response is truthy)
+  The response object was always truthy even with status 500.
+  Fix: assert response.status_code == 200
+
+SCENARIO: Assertion message exposes sensitive data in CI logs
+  assert password == expected, f"Password {password} didn't match"
+  Fix: Never include secrets in assertion messages
+
+
+12-15. SCALABILITY / MAINTAINABILITY / EXAMPLES / SUMMARY
+================================================================================
+- Create custom assertion helpers for domain-specific checks
+- Prefer specific assertions over generic truthy checks
+- Use assertion messages for business context, not just values
+- pytest.raises is the standard for exception testing
+- pytest.approx is the standard for float comparison
+- Assertion rewriting is automatic in test files — just use `assert`

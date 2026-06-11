@@ -1,0 +1,58 @@
+================================================================================
+TOPIC 18: ENVIRONMENT MANAGEMENT
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Environment management is the strategy for running the SAME tests against
+DIFFERENT environments (dev, staging, production) without changing code.
+It works hand-in-hand with config management — environments provide the
+variable values that config consumes.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without environment management:
+- Tests only run against one environment (usually dev)
+- Promoting to staging requires code changes
+- Production smoke tests need a separate test suite
+- CI/CD pipelines can't dynamically target environments
+
+
+3-6. CORE CONCEPTS
+================================================================================
+ENVIRONMENT FILES:
+  environments/
+  ├── dev.json      → local development / CI
+  ├── staging.json  → pre-production validation
+  └── prod.json     → production smoke tests (read-only!)
+
+SWITCHING ENVIRONMENTS:
+  # Via environment variable (CI/CD standard):
+  ENV=staging pytest tests/smoke/ -v
+
+  # Via CLI option (if implemented):
+  pytest tests/ --env=staging -v
+
+ENVIRONMENT-SPECIFIC SETTINGS:
+  - base_url: different per environment
+  - credentials: different per environment
+  - timeouts: higher for slow environments
+  - headless: always true in CI, configurable locally
+  - feature flags: enable/disable test groups per environment
+
+PRODUCTION ENVIRONMENT RULES:
+  - NEVER run destructive tests (create/update/delete) against production
+  - Production tests should be READ-ONLY smoke tests
+  - Use separate credentials with minimal permissions
+  - Shorter test suite (smoke only, not full regression)
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+KEY TAKEAWAYS:
+  1. One JSON/YAML file per environment in environments/
+  2. Switch via ENV environment variable (CI-friendly)
+  3. Defaults for local development (dev is the default)
+  4. Never commit production secrets — use env vars in CI
+  5. Production tests are read-only smoke tests only

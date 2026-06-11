@@ -1,0 +1,354 @@
+================================================================================
+TOPIC 31: CI/CD INTEGRATION (GitHub Actions)
+================================================================================
+
+1. OVERVIEW
+================================================================================
+CI/CD (Continuous Integration / Continuous Delivery) is the practice of
+automatically running your test suite every time code is pushed to a
+repository. Running tests locally proves it works on YOUR machine. Running
+tests in CI/CD proves it works EVERYWHERE and prevents broken code from
+being merged to production.
+
+For Playwright + PyTest, CI/CD means:
+  - Automatically running tests on every PR
+  - Running cross-browser tests via matrix strategy
+  - Capturing failure artifacts (screenshots, traces, reports)
+  - Blocking PR merges until tests pass
+  - Running nightly regression suites on a schedule
+
+GitHub Actions is the most common CI/CD platform for open source and
+many companies. It's free for public repositories and integrated directly
+into GitHub.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without CI/CD:
+- Developers forget to run tests before merging ("I'll run them later")
+- Broken code reaches production because nobody caught the regression
+- "Works on my machine" becomes the excuse for every bug
+- Test suites rot — if nobody runs them, nobody fixes them
+- Cross-browser testing requires manual effort (nobody does it)
+
+The cost of not having CI:
+  Bug found in development: $10 to fix
+  Bug found in CI: $100 to fix
+  Bug found in production: $10,000 to fix
+
+CI/CD catches bugs at the $100 stage, not the $10,000 stage.
+
+
+3. WHY THIS EXISTS
+================================================================================
+Before CI/CD:
+  1. Developer writes code
+  2. Developer runs tests locally (maybe)
+  3. Code is merged to main branch
+  4. Weeks later, someone discovers tests are broken
+  5. Nobody knows which commit broke them
+
+With CI/CD:
+  1. Developer pushes code to a PR
+  2. CI automatically runs ALL tests within minutes
+  3. PR shows green ✅ or red ❌ status
+  4. Broken code is NEVER merged to main
+  5. The exact commit that broke tests is immediately identified
+
+GitHub Actions specifically is popular because:
+  - Zero infrastructure to manage (GitHub hosts the runners)
+  - YAML-based configuration (version-controlled with code)
+  - Free for public repositories (generous free tier for private)
+  - Rich marketplace of pre-built actions
+  - Native integration with GitHub PRs (status checks, annotations)
+
+
+4. INDUSTRY USAGE
+================================================================================
+STANDARD PIPELINE STAGES FOR PLAYWRIGHT:
+
+  Stage 1: CHECKOUT
+    Check out the repository code.
+
+  Stage 2: SETUP ENVIRONMENT
+    Install Python, create virtual environment.
+
+  Stage 3: INSTALL DEPENDENCIES
+    pip install -r requirements.txt
+
+  Stage 4: INSTALL BROWSERS
+    playwright install --with-deps chromium
+    (The --with-deps flag installs OS-level dependencies like
+    libgbm, libatk — required on Ubuntu CI runners)
+
+  Stage 5: RUN TESTS
+    pytest tests/ -n auto --reruns 1 --html=report.html
+
+  Stage 6: UPLOAD ARTIFACTS (ALWAYS — even on failure)
+    Upload: reports/, screenshots/, traces/, logs/
+
+TRIGGER STRATEGIES:
+  1. On Pull Request: Run on every PR to main (most common)
+  2. On Push to main: Run after merge (catches integration issues)
+  3. Scheduled (Cron): Nightly regression runs (full 500-test suite)
+  4. Manual (workflow_dispatch): On-demand runs for debugging
+
+MATRIX STRATEGY:
+  Run tests across multiple dimensions simultaneously:
+  - Browsers: [chromium, firefox, webkit]
+  - OS: [ubuntu-latest, macos-latest, windows-latest]
+  - Python: [3.10, 3.11, 3.12]
+
+  Each combination runs as a separate parallel job:
+    3 browsers × 1 OS = 3 jobs (our framework)
+    3 browsers × 3 OS = 9 jobs (comprehensive)
+    3 browsers × 3 OS × 3 Python = 27 jobs (extreme)
+
+BRANCH PROTECTION:
+  In repository settings, require the CI job to pass before merging:
+  Settings → Branches → Branch protection rules → Require status checks
+  This PREVENTS broken code from reaching the main branch.
+
+
+5. INTERNAL WORKING
+================================================================================
+GITHUB ACTIONS ARCHITECTURE:
+
+  Workflow (.yml file)
+    └── Job (runs on a virtual machine)
+        └── Steps (sequential commands)
+            ├── uses: actions/checkout@v4     (pre-built action)
+            ├── uses: actions/setup-python@v5 (pre-built action)
+            ├── run: pip install ...           (shell command)
+            └── run: pytest tests/             (shell command)
+
+  RUNNERS:
+    GitHub provides hosted runners:
+    - ubuntu-latest: Linux (most common, cheapest)
+    - macos-latest: macOS (needed for real Safari testing)
+    - windows-latest: Windows
+    Each runner is a fresh virtual machine, destroyed after the job.
+
+  CACHING:
+    Cache pip dependencies to speed up installations:
+    - uses: actions/setup-python@v5
+      with:
+        cache: 'pip'
+    First run: Downloads all packages (~30 seconds)
+    Subsequent runs: Uses cache (~5 seconds)
+
+  ARTIFACTS:
+    Files generated during the job (reports, screenshots) are uploaded
+    as artifacts and downloadable from the GitHub Actions UI.
+    - uses: actions/upload-artifact@v4
+      with:
+        name: test-results
+        path: reports/
+        retention-days: 7    # Auto-deleted after 7 days
+
+  SECRETS:
+    Store sensitive values (API keys, passwords) in GitHub Secrets:
+    Settings → Secrets and variables → Actions → New repository secret
+    Access in workflow: ${{ secrets.API_KEY }}
+
+
+6. CORE CONCEPTS
+================================================================================
+WORKFLOW FILE ANATOMY:
+  # .github/workflows/playwright.yml
+
+  name: E2E Tests                     # Workflow name (shown in GitHub UI)
+
+  on:                                  # WHEN to trigger
+    push:
+      branches: [main]                # On push to main
+    pull_request:
+      branches: [main]                # On PR targeting main
+    schedule:
+      - cron: '0 0 * * *'            # Nightly at midnight UTC
+
+  jobs:                                # WHAT to run
+    test:
+      name: Run Tests                 # Job name
+      runs-on: ubuntu-latest          # Runner OS
+      timeout-minutes: 60             # Kill job if it takes too long
+
+      strategy:                        # Run multiple configurations
+        fail-fast: false              # Don't cancel other jobs on failure
+        matrix:
+          browser: [chromium, firefox, webkit]
+
+      steps:                           # Sequential commands
+        - uses: actions/checkout@v4
+        - uses: actions/setup-python@v5
+          with:
+            python-version: '3.11'
+            cache: 'pip'
+
+        - name: Install dependencies
+          run: |
+            pip install -r requirements.txt
+            playwright install --with-deps ${{ matrix.browser }}
+
+        - name: Run Tests
+          run: |
+            pytest tests/ \
+              -n auto \
+              --reruns 1 \
+              --browser ${{ matrix.browser }} \
+              --html=reports/report-${{ matrix.browser }}.html \
+              --self-contained-html
+
+        - name: Upload Artifacts
+          uses: actions/upload-artifact@v4
+          if: always()                  # CRITICAL: Run even if tests fail
+          with:
+            name: results-${{ matrix.browser }}
+            path: |
+              reports/
+              screenshots/
+              traces/
+            retention-days: 7
+
+CRON EXPRESSIONS:
+  '0 0 * * *'       # Every day at midnight
+  '0 0 * * 1-5'     # Weekdays at midnight
+  '0 */6 * * *'     # Every 6 hours
+  '30 1 * * 1'      # Monday at 1:30 AM
+
+ENVIRONMENT VARIABLES:
+  env:
+    BASE_URL: https://staging.example.com
+    BROWSER: chromium
+  # Available to all steps in the job
+
+
+7. PRODUCTION BEST PRACTICES
+================================================================================
+ALWAYS UPLOAD ARTIFACTS:
+  if: always() is CRITICAL on the artifact upload step. Without it,
+  artifacts are NOT uploaded when tests fail — exactly when you need
+  them most.
+
+INSTALL ONLY WHAT YOU NEED:
+  # BAD: Installs all 3 browsers (wastes 2+ minutes)
+  playwright install --with-deps
+
+  # GOOD: Install only the matrix browser
+  playwright install --with-deps ${{ matrix.browser }}
+
+USE PIP CACHING:
+  Without cache: pip install takes 30-60 seconds
+  With cache: pip install takes 3-5 seconds
+  Over thousands of runs, this saves hours of CI time.
+
+TIMEOUT GUARDS:
+  timeout-minutes: 60 prevents hung jobs from running forever.
+  A stuck Playwright test can hold a runner for hours without this.
+
+FAIL-FAST: FALSE:
+  With matrix strategy, fail-fast: false ensures ALL browser jobs
+  complete even if one fails. You want to know if the failure is
+  browser-specific or universal.
+
+  fail-fast: true (default) → Chromium fails → Firefox and WebKit cancelled
+  fail-fast: false → Chromium fails → Firefox and WebKit still run
+
+SEPARATE WORKFLOWS FOR DIFFERENT PURPOSES:
+  pr-tests.yml:     Smoke tests on PR (fast, 5 minutes)
+  nightly.yml:      Full regression nightly (slow, 30 minutes)
+  deploy-gate.yml:  Full suite before production deploy
+
+NOTIFICATIONS:
+  On failure, send a notification to Slack:
+  - uses: 8398a7/action-slack@v3
+    if: failure()
+    with:
+      status: failure
+      text: "❌ E2E tests failed on ${{ github.ref }}"
+
+
+8. FRAMEWORK DESIGN CONSIDERATIONS
+================================================================================
+OUR FRAMEWORK'S CI SETUP:
+  File: .github/workflows/playwright.yml
+
+  TRIGGERS:
+    - push to main/master
+    - pull_request to main/master
+    - schedule: nightly at midnight
+
+  MATRIX:
+    browsers: [chromium, firefox, webkit]
+    fail-fast: false
+
+  OPTIMIZATIONS:
+    - pip cache enabled
+    - Only target browser installed
+    - timeout-minutes: 60
+
+  TEST COMMAND:
+    pytest tests/ -n auto --reruns 1 \
+      --browser ${{ matrix.browser }} \
+      --html=reports/report-${{ matrix.browser }}.html \
+      --self-contained-html
+
+  ARTIFACTS:
+    Uploaded: reports/, screenshots/, traces/, logs/
+    Retention: 7 days
+    Condition: always() (even on failure)
+
+REPOSITORY SETTINGS TO CONFIGURE:
+  1. Branch protection: Require "Run Tests" to pass before merge
+  2. Required reviewers: At least 1 approval before merge
+  3. Auto-delete head branches: Clean up after merge
+
+
+9-15. DEBUGGING / TROUBLESHOOTING / SUMMARY
+================================================================================
+COMMON CI FAILURES:
+
+  "playwright install failed":
+  → Need --with-deps flag on Linux runners
+  → Ubuntu requires system packages (libgbm, etc.)
+  → Fix: playwright install --with-deps chromium
+
+  "Test passes locally, fails in CI":
+  → Different viewport size (CI default may differ)
+  → Different timezone (CI runner = UTC)
+  → Slower CPU (CI runners are shared, may be slower)
+  → Missing fonts (Linux runners have limited fonts)
+  → Fix: Set explicit viewport, timezone, and increase timeouts
+
+  "Workflow not triggering":
+  → Check the on: trigger conditions
+  → Ensure the workflow file is on the default branch
+  → Check GitHub Actions is enabled in repository settings
+
+  "Artifacts not uploaded":
+  → Missing if: always() on the upload step
+  → Artifacts step skipped because tests failed
+
+DEBUGGING CI RUNS:
+  1. Go to Actions tab in GitHub
+  2. Click the failed workflow run
+  3. Click the failed job
+  4. Read the step-by-step logs
+  5. Download artifacts for traces/screenshots
+
+COST OPTIMIZATION:
+  GitHub Actions free tier (public repos): Unlimited minutes
+  Private repos: 2,000 minutes/month free
+  After free tier: $0.008/minute (Linux)
+
+  Our workflow: ~5 minutes × 3 browsers = 15 minutes per run
+  20 PRs/month: 300 minutes (well within free tier)
+
+KEY TAKEAWAYS:
+  1. CI/CD runs tests automatically on every push/PR
+  2. GitHub Actions uses YAML workflows in .github/workflows/
+  3. Matrix strategy runs cross-browser tests in parallel
+  4. if: always() on artifact upload is non-negotiable
+  5. Cache pip dependencies and install only needed browsers
+  6. Branch protection + required checks = no broken code in main
+  7. Nightly cron runs catch regressions before morning standup

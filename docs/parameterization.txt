@@ -1,0 +1,129 @@
+================================================================================
+TOPIC 7: PARAMETERIZATION
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Parameterization lets you run the SAME test logic with DIFFERENT inputs.
+Instead of writing 10 nearly-identical test functions, you write ONE
+function and feed it multiple data sets. PyTest generates a separate
+test case for each parameter combination.
+
+This is the foundation of data-driven testing.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without parameterization:
+  def test_login_standard_user():
+      login("standard_user", "secret_sauce")
+      assert is_logged_in()
+
+  def test_login_locked_user():
+      login("locked_out_user", "secret_sauce")
+      assert is_locked_out()
+
+  def test_login_problem_user():
+      login("problem_user", "secret_sauce")
+      assert is_logged_in()
+
+  # 3 functions with 90% identical code. Imagine 50 data combinations.
+
+
+3. WHY THIS EXISTS
+================================================================================
+Parameterization eliminates the "copy-paste test" anti-pattern.
+One function, N data sets → N independent test cases.
+Each case gets its own pass/fail status, its own report entry,
+and can be re-run individually on failure.
+
+
+4. INDUSTRY USAGE
+================================================================================
+Common parameterization patterns in production:
+
+BROWSER MATRIX:
+  @pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+  def test_homepage(browser_name): ...
+
+LOGIN SCENARIOS:
+  @pytest.mark.parametrize("user,password,expected", [
+      ("standard_user", "secret_sauce", "success"),
+      ("locked_out_user", "secret_sauce", "locked"),
+      ("invalid_user", "wrong_pass", "error"),
+  ])
+  def test_login(user, password, expected): ...
+
+API STATUS CODES:
+  @pytest.mark.parametrize("endpoint,expected_status", [
+      ("/users", 200),
+      ("/users/999", 404),
+      ("/admin", 403),
+  ])
+  def test_api_status(endpoint, expected_status): ...
+
+
+5. INTERNAL WORKING
+================================================================================
+When PyTest sees @pytest.mark.parametrize:
+
+1. It reads the parameter names and values
+2. For each value set, it creates a SEPARATE test item
+3. Each item gets a unique node ID:
+   test_login[standard_user-secret_sauce-success]
+   test_login[locked_out_user-secret_sauce-locked]
+4. Each runs independently with its own setup/teardown
+5. Each gets its own pass/fail result
+
+MULTIPLE PARAMETRIZE DECORATORS:
+  Stacking creates the CARTESIAN PRODUCT:
+
+  @pytest.mark.parametrize("browser", ["chromium", "firefox"])
+  @pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+  def test_responsive(browser, viewport):
+      ...
+
+  → 4 test cases: chromium×desktop, chromium×mobile, firefox×desktop, firefox×mobile
+
+
+6. CORE CONCEPTS
+================================================================================
+BASIC:
+  @pytest.mark.parametrize("input,expected", [(1, 2), (2, 4), (3, 6)])
+  def test_double(input, expected):
+      assert input * 2 == expected
+
+WITH IDs (for readable test names):
+  @pytest.mark.parametrize("input,expected", [
+      pytest.param(1, 2, id="one-doubled"),
+      pytest.param(0, 0, id="zero-doubled"),
+      pytest.param(-1, -2, id="negative-doubled"),
+  ])
+
+INDIRECT PARAMETRIZE (pass values to fixtures):
+  @pytest.mark.parametrize("browser_name", ["chromium", "firefox"], indirect=True)
+  def test_cross_browser(browser_name, page):
+      ...
+  # browser_name fixture receives "chromium"/"firefox" as request.param
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+DO:
+  - Use pytest.param with id= for readable test names
+  - Keep parameter data close to the test (or in test_data/ for large sets)
+  - Use parametrize for input variations, not for different behaviors
+  - Combine with marks: pytest.param(..., marks=pytest.mark.slow)
+
+DON'T:
+  - Don't parametrize with > 50 values inline (use external data files)
+  - Don't mix behavior changes with data changes in parameters
+  - Don't parametrize just to avoid writing separate tests for
+    fundamentally different scenarios
+
+KEY TAKEAWAYS:
+  1. One function + N parameters = N independent test cases
+  2. Use pytest.param(id=...) for readable test names
+  3. Stacking @parametrize creates cartesian products
+  4. indirect=True passes values to fixtures instead of test functions
+  5. Foundation of data-driven testing (covered more in Topic 24)

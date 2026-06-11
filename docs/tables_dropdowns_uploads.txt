@@ -1,0 +1,97 @@
+================================================================================
+TOPIC 14: TABLES, DROPDOWNS, UPLOADS, DOWNLOADS
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Complex UI elements — tables, custom dropdowns, file uploads, and
+downloads — require specific patterns in Playwright. These are the
+interactions that break most often in production and require the most
+careful locator strategies.
+
+
+2-6. CORE CONCEPTS
+================================================================================
+TABLES:
+  # Get all rows
+  rows = page.locator("table tbody tr")
+  count = rows.count()
+
+  # Get specific cell
+  cell = page.locator("table tbody tr").nth(2).locator("td").nth(1)
+  text = cell.text_content()
+
+  # Find row by content
+  row = page.locator("table tbody tr").filter(has_text="Backpack")
+  price = row.locator(".inventory_item_price").text_content()
+
+  # Iterate rows
+  for i in range(rows.count()):
+      print(rows.nth(i).text_content())
+
+CUSTOM DROPDOWNS (non-<select>):
+  # Many modern apps use div-based dropdowns, not <select>
+  # Step 1: Click to open the dropdown
+  page.locator(".dropdown-trigger").click()
+  # Step 2: Click the option
+  page.locator(".dropdown-menu li").filter(has_text="Option A").click()
+
+  # SauceDemo sort dropdown:
+  page.locator("[data-test='product-sort-container']").select_option("lohi")
+
+FILE UPLOADS:
+  # Standard file input
+  page.locator("input[type='file']").set_input_files("resources/sample_upload.txt")
+
+  # Multiple files
+  page.locator("input[type='file']").set_input_files([
+      "resources/file1.txt",
+      "resources/file2.pdf",
+  ])
+
+  # Clear file input
+  page.locator("input[type='file']").set_input_files([])
+
+  # Hidden file input (triggered by button click)
+  with page.expect_file_chooser() as fc_info:
+      page.click("#upload-btn")
+  file_chooser = fc_info.value
+  file_chooser.set_files("resources/sample_upload.txt")
+
+FILE DOWNLOADS:
+  # Wait for download to complete
+  with page.expect_download() as download_info:
+      page.click("#download-btn")
+  download = download_info.value
+
+  # Save to specific path
+  download.save_as("downloads/report.pdf")
+
+  # Get download info
+  print(download.suggested_filename)
+  print(download.url)
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+TABLES:
+  - Use filter(has_text=...) to find rows by content
+  - Don't use fixed indices — data order may change
+  - Extract table data into structured objects for complex validations
+
+UPLOADS:
+  - Store test files in resources/ directory
+  - Use set_input_files() for standard inputs
+  - Use expect_file_chooser() for non-standard upload buttons
+
+DOWNLOADS:
+  - Always use expect_download() context manager
+  - Save files to a test-specific temp directory
+  - Verify file content, not just that download occurred
+
+KEY TAKEAWAYS:
+  1. filter(has_text=...) for finding table rows by content
+  2. set_input_files() for file uploads
+  3. expect_download() for file downloads
+  4. Custom dropdowns need click-to-open + click-option pattern
+  5. Store upload test files in resources/ directory

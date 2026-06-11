@@ -1,0 +1,213 @@
+================================================================================
+TOPIC 4: FIXTURES
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Fixtures are PyTest's dependency injection system. They provide a way to
+set up preconditions (test data, connections, browser instances) and tear
+them down after tests complete. Instead of inheritance-based setUp/tearDown
+(unittest), PyTest uses function arguments — request a fixture by name,
+and PyTest injects it automatically.
+
+Fixtures are the SINGLE MOST IMPORTANT concept in PyTest. Every production
+framework is built on fixtures. Master this, and everything else falls
+into place.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without fixtures:
+- Every test manually creates its own setup (duplicate code everywhere)
+- Teardown is forgotten or inconsistent (resource leaks)
+- Shared state management becomes impossible
+- Tests become tightly coupled to setup logic
+- Changing a setup step requires editing every test that uses it
+
+unittest approach (problematic at scale):
+  class TestLogin(unittest.TestCase):
+      def setUp(self):        # ALWAYS runs, even if test doesn't need it
+          self.browser = launch_browser()
+      def tearDown(self):
+          self.browser.close()
+
+PyTest approach:
+  def test_login(browser):   # Only gets browser if it asks for it
+      browser.goto(url)
+
+
+3. WHY THIS EXISTS
+================================================================================
+PyTest fixtures were introduced to solve three fundamental problems:
+
+1. COMPOSITION: unittest setUp only gives you ONE setup per class.
+   Fixtures can be composed — a test can request multiple fixtures.
+
+2. ISOLATION: Fixtures can be scoped (function, class, module, session).
+   Session fixtures run once; function fixtures run per test.
+
+3. DEPENDENCY INJECTION: Tests declare what they need, not how to create it.
+   This decouples test logic from setup logic completely.
+
+
+4. INDUSTRY USAGE
+================================================================================
+How companies use fixtures:
+
+SESSION FIXTURES (run once per test run):
+  - Browser instance launch (expensive, do it once)
+  - Database connection pool
+  - Configuration loading
+  - API authentication token
+
+FUNCTION FIXTURES (run per test):
+  - New browser page/tab (isolated per test)
+  - Test-specific data creation
+  - Database transaction rollback
+  - Fresh API session
+
+MODULE FIXTURES:
+  - Shared test data for a group of related tests
+  - Feature-specific setup that's too expensive per-test
+
+Real-world fixture chain:
+  config → browser → context → page → logged_in_page
+  Each depends on the previous one. PyTest resolves the chain.
+
+
+5. INTERNAL WORKING
+================================================================================
+Fixture lifecycle:
+
+Step 1: RESOLUTION
+  PyTest sees test_login(page, base_url) and looks up:
+  - page → found in tests/ui/conftest.py
+  - base_url → found in root conftest.py
+
+Step 2: DEPENDENCY CHAIN
+  page fixture requires context fixture
+  context fixture requires browser fixture
+  browser fixture requires config fixture
+  PyTest builds the full dependency tree
+
+Step 3: SETUP (bottom-up)
+  config created → browser created → context created → page created
+
+Step 4: INJECTION
+  Test receives the fully-constructed page and base_url
+
+Step 5: EXECUTION
+  Test runs using the injected fixtures
+
+Step 6: TEARDOWN (top-down, via yield)
+  page closed → context closed → browser closed → config released
+
+YIELD FIXTURES (the production standard):
+  @pytest.fixture
+  def database():
+      db = connect_to_database()    # SETUP
+      yield db                       # TEST RUNS HERE
+      db.rollback()                  # TEARDOWN (always runs)
+      db.close()
+
+
+6. CORE CONCEPTS
+================================================================================
+BASIC FIXTURE:
+  @pytest.fixture
+  def user_data():
+      return {"name": "John", "email": "john@test.com"}
+
+YIELD FIXTURE (with teardown):
+  @pytest.fixture
+  def temp_file():
+      f = open("test.txt", "w")
+      yield f            # test uses the file
+      f.close()          # teardown: file closed after test
+      os.remove("test.txt")
+
+FIXTURE REQUESTING FIXTURE:
+  @pytest.fixture
+  def authenticated_page(page, credentials):
+      page.goto("/login")
+      page.fill("#username", credentials["user"])
+      page.fill("#password", credentials["pass"])
+      page.click("#login-btn")
+      return page
+
+AUTOUSE FIXTURES (apply to all tests without requesting):
+  @pytest.fixture(autouse=True)
+  def log_test_name(request):
+      logger.info(f"Starting: {request.node.name}")
+      yield
+      logger.info(f"Finished: {request.node.name}")
+
+
+7. PRODUCTION BEST PRACTICES
+================================================================================
+NAMING:
+  - Use verb_noun: create_user, get_browser, setup_database
+  - Be descriptive: authenticated_admin_page, not page2
+
+YIELD vs RETURN:
+  - Always use yield if there's teardown needed
+  - Use return only for pure data fixtures with no cleanup
+
+FIXTURE LOCATION:
+  - Global fixtures → root conftest.py
+  - Test-type fixtures → tests/ui/conftest.py
+  - Complex fixture logic → fixtures/ modules (imported by conftest)
+
+FIXTURE SIZE:
+  - Keep fixtures focused — one fixture, one responsibility
+  - Compose small fixtures instead of creating mega-fixtures
+  - If a fixture is > 20 lines, consider splitting it
+
+
+8. FRAMEWORK DESIGN CONSIDERATIONS
+================================================================================
+THE FIXTURE CHAIN PATTERN:
+  In production Playwright frameworks, the fixture chain is:
+
+  config (session) → browser (session) → context (function) → page (function)
+
+  WHY:
+  - Config: loaded once, never changes
+  - Browser: launched once (expensive), shared across tests
+  - Context: new per test (isolated cookies, storage, viewport)
+  - Page: new per test (clean DOM, no stale state)
+
+FIXTURE MODULES:
+  For large frameworks, put fixture logic in fixtures/ and import in conftest:
+
+  # fixtures/browser_fixtures.py
+  def create_browser(config):
+      ...
+
+  # conftest.py
+  from fixtures.browser_fixtures import create_browser
+
+  @pytest.fixture(scope="session")
+  def browser(config):
+      return create_browser(config)
+
+
+9-15. DEBUGGING / TROUBLESHOOTING / FAILURES / SUMMARY
+================================================================================
+DEBUGGING:
+  pytest --fixtures          → list all available fixtures
+  pytest --fixtures -v       → with source locations
+  pytest --setup-show        → show fixture setup/teardown order
+
+COMMON ISSUES:
+  - Fixture not found → wrong conftest.py level
+  - Fixture scope mismatch → function fixture can't use function fixture
+    from a session-scoped fixture (ScopeMismatch error)
+  - Teardown not running → use yield, not return + finalizer
+
+KEY TAKEAWAYS:
+  1. Fixtures are dependency injection — declare, don't construct
+  2. yield fixtures handle setup AND teardown
+  3. Fixture chains compose small fixtures into complex setups
+  4. Place fixtures at the right conftest level for scoping
+  5. Fixtures are the backbone of every production framework

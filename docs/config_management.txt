@@ -1,0 +1,87 @@
+================================================================================
+TOPIC 17: CONFIG MANAGEMENT
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Config management is the centralized system for storing and accessing
+all framework settings — URLs, timeouts, browser options, credentials,
+and feature flags. Instead of scattering settings across files, a config
+system provides a SINGLE SOURCE OF TRUTH.
+
+Production frameworks use typed config models (Pydantic, dataclasses)
+that validate settings at load time and fail fast on misconfiguration.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without config management:
+- URLs hardcoded in 50 test files → changing environment means 50 edits
+- Timeouts scattered across page objects → inconsistent behavior
+- Credentials in source code → security violation
+- No validation → typo in config silently breaks tests at runtime
+- Environment switching requires code changes, not config changes
+
+Real scenario: A team hardcoded "https://staging.example.com" in 200 tests.
+When they needed to run against production, they did a find-and-replace
+that accidentally changed a URL inside an assertion string. 30 tests broke.
+
+
+3. WHY THIS EXISTS
+================================================================================
+Config management follows the Twelve-Factor App principle:
+"Store config in the environment."
+
+Settings that change between environments (dev/staging/prod) must be
+separated from code that doesn't change.
+
+
+4. INDUSTRY USAGE
+================================================================================
+CONFIG HIERARCHY (most frameworks use this):
+  1. Defaults in code (config model with default values)
+  2. Environment file (environments/dev.json overrides defaults)
+  3. Environment variables (override file settings — for CI/CD secrets)
+  4. CLI arguments (--base-url for ad-hoc overrides)
+
+  Priority: CLI > env vars > env file > defaults
+
+TYPED CONFIG (production standard):
+  Using Pydantic models:
+  - Type validation at load time
+  - Clear documentation of all settings
+  - IDE autocomplete on config.base_url
+  - Fail fast on invalid configuration
+
+
+5-15. CORE CONCEPTS / BEST PRACTICES / SUMMARY
+================================================================================
+BEST PRACTICES:
+  - Use Pydantic for typed, validated config models
+  - Load config ONCE at session start, inject via fixture
+  - NEVER hardcode URLs, credentials, or timeouts in tests
+  - Use environment variables for secrets (never commit them)
+  - Environment files (dev.json, staging.json) for env-specific settings
+  - CLI overrides for ad-hoc developer needs
+
+CONFIG FIXTURE PATTERN:
+  @pytest.fixture(scope="session")
+  def config():
+      env = os.environ.get("ENV", "dev")
+      return AppConfig.load(env)
+
+  Tests request config:
+  def test_login(page, config):
+      page.goto(config.base_url)
+
+ANTI-PATTERNS:
+  - Config as a global singleton (makes testing hard)
+  - Config that mutates at runtime (non-deterministic)
+  - Config without defaults (breaks local development)
+
+KEY TAKEAWAYS:
+  1. Single source of truth for all settings
+  2. Pydantic models for validation + type safety
+  3. Environment files for env-specific overrides
+  4. Environment variables for secrets
+  5. Config loaded once (session scope), injected via fixture

@@ -1,0 +1,93 @@
+================================================================================
+TOPIC 20: SCREENSHOTS AND TRACES
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Screenshots on failure and trace collection are the two most important
+debugging tools in UI automation. When a test fails in CI (headless),
+you can't see the browser. Screenshots show you the page state at failure.
+Traces give you a complete replay of every action, network call, and
+console message — like a DVR recording of the test.
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without screenshots/traces:
+- CI failure: "AssertionError: expected 'Products'" — but what was on the page?
+- Was it a login failure? A timeout? A different page? An error popup?
+- You re-run locally in headed mode, but it passes (environment difference)
+- You waste hours debugging something a screenshot would have shown instantly
+
+With screenshots + traces:
+- Screenshot shows exactly what the browser displayed at failure
+- Trace shows every click, navigation, API call, with timing
+- Trace Viewer lets you step through the test action-by-action
+- Debugging time drops from hours to minutes
+
+
+3. WHY THIS EXISTS
+================================================================================
+Playwright has built-in trace recording:
+- Records DOM snapshots at each action
+- Records network requests/responses
+- Records console logs
+- Creates a zip file viewable in Playwright Trace Viewer
+
+Combined with PyTest hooks (pytest_runtest_makereport), you can
+automatically capture screenshots and traces ONLY on failure.
+
+
+4-6. CORE CONCEPTS
+================================================================================
+SCREENSHOT ON FAILURE (via PyTest hook):
+  def pytest_runtest_makereport(item, call):
+      if call.when == "call" and call.excinfo is not None:
+          page = item.funcargs.get("page") or item.funcargs.get("authenticated_page")
+          if page:
+              screenshot_path = f"screenshots/{item.name}.png"
+              page.screenshot(path=screenshot_path)
+
+TRACE RECORDING:
+  # Start tracing
+  context.tracing.start(screenshots=True, snapshots=True, sources=True)
+
+  # Stop and save trace
+  context.tracing.stop(path="traces/test_name.zip")
+
+  # View trace
+  playwright show-trace traces/test_name.zip
+
+TRACE ON FAILURE PATTERN:
+  Always start tracing, but only SAVE the trace file on failure.
+  This avoids storing traces for passing tests (saves disk space).
+
+  @pytest.fixture
+  def context(browser):
+      ctx = browser.new_context()
+      ctx.tracing.start(screenshots=True, snapshots=True)
+      yield ctx
+      # Trace saved by hook only on failure
+      ctx.close()
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+DO:
+  - Auto-capture screenshots on failure (via hook)
+  - Name screenshots by test name for easy correlation
+  - Start tracing in context fixture, save only on failure
+  - Attach screenshots to HTML reports
+  - Clean up old screenshots/traces in CI
+
+DON'T:
+  - Don't take screenshots on every test (wastes disk/time)
+  - Don't keep traces for passing tests (100MB+ each)
+  - Don't forget to gitignore screenshots/ and traces/
+
+KEY TAKEAWAYS:
+  1. Screenshot on failure = automatic via pytest_runtest_makereport hook
+  2. Trace = complete recording of all browser actions + network
+  3. Start tracing always, save only on failure
+  4. Trace Viewer: playwright show-trace trace.zip
+  5. Attach artifacts to HTML reports for CI visibility

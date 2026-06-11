@@ -1,0 +1,148 @@
+================================================================================
+TOPIC 8: MARKS AND TEST ORGANIZATION
+================================================================================
+
+1. OVERVIEW
+================================================================================
+Marks are metadata labels you attach to tests. They enable selective
+execution, conditional skipping, expected failures, and custom grouping.
+Combined with directory structure, marks form the complete test
+organization strategy.
+
+Marks answer the question: "Which tests should run right now?"
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without marks:
+- You can't run "just the smoke tests" without knowing which files they're in
+- You can't skip tests that require a specific environment
+- You can't mark known-broken tests as expected failures
+- CI pipelines can't run different test subsets at different stages
+
+Real scenario: A team's CI runs ALL 2000 tests on every commit (45 min).
+With marks, they run 50 smoke tests on commit (2 min) and full regression
+nightly.
+
+
+3. WHY THIS EXISTS
+================================================================================
+Marks enable test categorization independent of file structure.
+A smoke test can live in tests/ui/test_login.py alongside regression tests.
+The mark, not the location, determines when it runs.
+
+
+4. INDUSTRY USAGE
+================================================================================
+Standard marks used across the industry:
+
+  @pytest.mark.smoke       → Critical path, runs on every commit
+  @pytest.mark.regression  → Full suite, runs nightly
+  @pytest.mark.api         → No browser needed, fast
+  @pytest.mark.ui          → Requires browser
+  @pytest.mark.slow        → Takes > 30 seconds
+  @pytest.mark.wip         → Work in progress, excluded from CI
+
+BUILT-IN MARKS:
+  @pytest.mark.skip(reason="...")        → Always skip
+  @pytest.mark.skipif(condition, ...)    → Skip conditionally
+  @pytest.mark.xfail(reason="...")       → Expected failure (known bug)
+  @pytest.mark.parametrize(...)          → Data-driven (Topic 7)
+  @pytest.mark.usefixtures("fixture")   → Apply fixture without using it
+
+CI PIPELINE STRATEGY:
+  On every commit:     pytest -m smoke
+  On every PR:         pytest -m "smoke or regression" --ignore=tests/slow/
+  Nightly:             pytest (all tests)
+  Pre-release:         pytest -m "not wip"
+
+
+5. INTERNAL WORKING
+================================================================================
+MARK REGISTRATION:
+  Marks must be registered in pytest.ini (with --strict-markers):
+    markers =
+        smoke: Critical path tests
+        regression: Full regression suite
+
+  Unregistered marks with --strict-markers → WARNING or ERROR.
+  This catches typos: @pytest.mark.smok → error instead of silent ignore.
+
+MARK FILTERING (-m flag):
+  pytest -m smoke                    → tests marked @smoke
+  pytest -m "smoke and ui"           → tests marked BOTH @smoke AND @ui
+  pytest -m "smoke or regression"    → tests marked EITHER
+  pytest -m "not slow"               → tests NOT marked @slow
+  pytest -m "smoke and not wip"      → smoke tests excluding WIP
+
+
+6. CORE CONCEPTS
+================================================================================
+CUSTOM MARKS:
+  @pytest.mark.smoke
+  def test_login():
+      ...
+
+SKIP:
+  @pytest.mark.skip(reason="Feature not implemented yet")
+  def test_future_feature():
+      ...
+
+SKIPIF:
+  import sys
+  @pytest.mark.skipif(sys.platform == "win32", reason="Linux only")
+  def test_linux_specific():
+      ...
+
+XFAIL (expected failure):
+  @pytest.mark.xfail(reason="Known bug JIRA-1234", strict=True)
+  def test_known_bug():
+      ...
+  # strict=True: if the test PASSES, it's marked as XPASS (unexpected pass)
+  #              useful to detect when bugs are fixed
+
+MULTIPLE MARKS:
+  @pytest.mark.smoke
+  @pytest.mark.ui
+  def test_login_page():
+      ...
+
+CLASS-LEVEL MARKS:
+  @pytest.mark.ui
+  class TestLoginPage:
+      def test_valid_login(self):
+          ...
+      def test_invalid_login(self):
+          ...
+  # Both tests get the @ui mark
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+DO:
+  - Register ALL marks in pytest.ini
+  - Use --strict-markers to catch typos
+  - Use marks for CI pipeline stages (smoke/regression/nightly)
+  - Use xfail with strict=True for known bugs (auto-detects fixes)
+  - Combine marks with directory structure for maximum flexibility
+
+DON'T:
+  - Don't create too many marks (5-8 is sufficient for most projects)
+  - Don't use marks as a replacement for directory organization
+  - Don't forget to remove skip/xfail when the reason no longer applies
+
+TEST ORGANIZATION STRATEGY:
+  Level 1: Directory structure (tests/ui/, tests/api/, tests/smoke/)
+  Level 2: Marks (@smoke, @regression, @slow)
+  Level 3: Keyword filtering (-k "login")
+
+  All three work together. Directories for physical separation,
+  marks for logical categorization, keywords for ad-hoc filtering.
+
+KEY TAKEAWAYS:
+  1. Marks = metadata labels for selective execution
+  2. Register marks in pytest.ini + use --strict-markers
+  3. -m flag for mark-based filtering (supports and/or/not)
+  4. skip, skipif, xfail are built-in marks for conditional execution
+  5. CI pipelines use marks to run different test subsets at different stages
+  6. Combine directory structure + marks + keywords for complete organization

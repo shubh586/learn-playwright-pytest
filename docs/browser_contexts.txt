@@ -1,0 +1,147 @@
+================================================================================
+TOPIC 9: BROWSER CONTEXTS
+================================================================================
+
+1. OVERVIEW
+================================================================================
+A Browser Context in Playwright is an isolated browser session — like a
+fresh incognito window. It has its own cookies, localStorage, sessionStorage,
+and cache. Multiple contexts can run in the SAME browser instance without
+interfering with each other.
+
+This is the KEY architectural concept for test isolation in Playwright.
+
+Browser → Context → Page
+(one)     (many)    (many per context)
+
+
+2. PROBLEM STATEMENT
+================================================================================
+Without browser contexts:
+- Every test shares cookies and localStorage (test pollution)
+- Login in test_A leaks into test_B
+- Tests must run in sequence (no parallel execution)
+- "Works alone, fails in suite" — the #1 automation headache
+
+With contexts:
+- Each test gets a fresh incognito-like session
+- Complete isolation with ZERO additional browser launch cost
+- Parallel execution is safe — no shared state
+
+
+3. WHY THIS EXISTS
+================================================================================
+Launching a browser takes 2-5 seconds. Creating a context takes ~50ms.
+Contexts give you the isolation of separate browsers at 1/100th the cost.
+
+This is why the production pattern is:
+  Session scope: ONE browser (launched once)
+  Function scope: NEW context per test (isolated, fast)
+
+
+4. INDUSTRY USAGE
+================================================================================
+Standard fixture pattern in every production Playwright framework:
+
+  @pytest.fixture(scope="session")
+  def browser():
+      # Launch ONCE, share across all tests
+      browser = playwright.chromium.launch(headless=True)
+      yield browser
+      browser.close()
+
+  @pytest.fixture
+  def context(browser):
+      # New context per test — fresh cookies, storage
+      ctx = browser.new_context(viewport={"width": 1280, "height": 720})
+      yield ctx
+      ctx.close()
+
+  @pytest.fixture
+  def page(context):
+      # New page in the isolated context
+      pg = context.new_page()
+      yield pg
+      pg.close()
+
+Multi-user testing:
+  - Create two contexts in one test to simulate two users
+  - User A logs in with context_1, User B with context_2
+  - Both operate in the same browser, fully isolated
+
+
+5. INTERNAL WORKING
+================================================================================
+Playwright architecture:
+
+  Playwright Server (Node.js)
+       |
+       ├── Browser (Chromium/Firefox/WebKit process)
+       │    ├── BrowserContext_1 (isolated session)
+       │    │    ├── Page_1 (tab)
+       │    │    └── Page_2 (tab)
+       │    ├── BrowserContext_2 (isolated session)
+       │    │    └── Page_1 (tab)
+       │    └── ...
+
+Context properties (each context has its OWN):
+  - Cookies
+  - localStorage / sessionStorage
+  - Cache
+  - Permissions (geolocation, notifications)
+  - Viewport size
+  - User agent
+  - Timezone
+  - Locale
+
+Context does NOT share:
+  - Nothing. Contexts are fully isolated.
+  - Even Service Workers are context-scoped.
+
+
+6. CORE CONCEPTS
+================================================================================
+CREATING CONTEXTS:
+  context = browser.new_context()
+
+WITH OPTIONS:
+  context = browser.new_context(
+      viewport={"width": 1280, "height": 720},
+      user_agent="Custom Agent",
+      locale="en-US",
+      timezone_id="America/New_York",
+      permissions=["geolocation"],
+      geolocation={"latitude": 40.7128, "longitude": -74.0060},
+      color_scheme="dark",
+      ignore_https_errors=True,
+  )
+
+STORAGE STATE (persist/restore sessions):
+  # Save session (cookies, localStorage)
+  context.storage_state(path="auth_state.json")
+
+  # Restore session in new context
+  context = browser.new_context(storage_state="auth_state.json")
+
+  This is how authentication is handled efficiently (Topic 16).
+
+
+7-15. BEST PRACTICES / SUMMARY
+================================================================================
+DO:
+  - One context per test (isolation)
+  - Session-scoped browser, function-scoped context
+  - Use storage_state for auth persistence
+  - Set viewport in context, not per page
+
+DON'T:
+  - Don't share contexts between tests
+  - Don't use browser.new_page() directly (bypasses context isolation)
+  - Don't create new browsers per test (expensive)
+
+KEY TAKEAWAYS:
+  1. Context = isolated incognito session (fast to create: ~50ms)
+  2. Browser = expensive to launch (2-5s), share via session scope
+  3. browser → context(function) → page(function) = production pattern
+  4. Storage state saves/restores auth sessions across contexts
+  5. Contexts enable safe parallel execution

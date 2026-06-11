@@ -1,0 +1,15 @@
+{
+    "base_url": "https://staging.saucedemo.com",
+    "api_base_url": "https://reqres.in/api",
+    "browser": "chromium",
+    "headless": true,
+    "timeout": 30000,
+    "viewport": {
+        "width": 1280,
+        "height": 720
+    },
+    "credentials": {
+        "standard_user": "standard_user",
+        "password": "secret_sauce"
+    }
+}
